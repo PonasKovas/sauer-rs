@@ -24,7 +24,7 @@ pub fn reject(ctx: &Context, bounds: Aabb, msg: &str) {
     let server = ctx.server().clone();
     let payloads = {
         let state = get_server_state(&server).read();
-        sauer_kit::paste::restore_payloads(&state.map, bounds)
+        sauer_kit::paste::chunk_region(&state.map, bounds)
     };
     crate::map_sync::paste_everywhere(&server, payloads);
 }

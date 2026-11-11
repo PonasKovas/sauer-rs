@@ -130,8 +130,7 @@ pub fn rebuild(server: &Server, targets: &[u64], map: &Map, evil: Option<u64>) {
         start_over(server, id, map, from, known);
     }
 
-    let mut payloads =
-        paste::chunk_region(map, Aabb::cube([0; 3], map.size), paste::SMALL_PASTE_BYTES);
+    let mut payloads = paste::chunk_region(map, Aabb::cube([0; 3], map.size));
     // Sent all at once, but in a random order: on maps big enough to take a
     // while, it looks better building up than sweeping across.
     rand::seq::SliceRandom::shuffle(payloads.as_mut_slice(), &mut rand::thread_rng());

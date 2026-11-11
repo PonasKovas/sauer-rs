@@ -344,7 +344,7 @@ pub fn cmd_edittrap(ctx: &Context, hit_pt: Option<[f32; 3]>) {
 
     crate::map_sync::broadcast_ents(server, map, touched);
     let payloads = match &trap.geom {
-        Some(g) => sauer_kit::paste::restore_payloads(map, g.clip_box()),
+        Some(g) => sauer_kit::paste::chunk_region(map, g.clip_box()),
         None => Vec::new(),
     };
     state.mode = TrapMode::Editing(TrapEditState {
@@ -415,7 +415,7 @@ fn end_edit(
     }
     let out = persist::packets(&state, sync);
     let restore = geom_bounds
-        .map(|b| sauer_kit::paste::restore_payloads(&state.map, b))
+        .map(|b| sauer_kit::paste::chunk_region(&state.map, b))
         .unwrap_or_default();
     let map_snapshot = &state.map;
     crate::map_sync::broadcast_ents(server, map_snapshot, changed_ent_ids);

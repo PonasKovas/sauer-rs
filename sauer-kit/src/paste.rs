@@ -4,17 +4,8 @@
 use sauer_core::Aabb;
 use sauer_map::Map;
 use sauer_proto::data::{ClipboardPayload, Cn, MAX_CLIENT_UNPACK_LEN};
-use sauer_proto::route::{Chan1, S2C};
-use sauer_proto::{Client, Encode, channel1};
+use sauer_proto::{Client, channel1};
 use sauer_server::Server;
-
-/// Packets of at most this many bytes paste without making clients lag.
-pub const SMALL_PASTE_BYTES: usize = 4000;
-
-/// The region as it is in `map`, as pastes of at most [`SMALL_PASTE_BYTES`].
-pub fn restore_payloads(map: &Map, b: Aabb) -> Vec<ClipboardPayload> {
-    chunk_region(map, b, SMALL_PASTE_BYTES)
-}
 
 /// DelCube + clipboard + paste as one packet. Clients keep one clipboard per
 /// client number, so sending these separately would let two concurrent
@@ -61,22 +52,16 @@ pub fn send(server: &Server, targets: &[u64], from: Cn, payloads: Vec<ClipboardP
     }
 }
 
-/// Splits the region into clipboards whose packets fit in `max_bytes`
-/// (compressed) and that clients accept (unpacked size). Pass `usize::MAX`
-/// for as few clipboards as clients allow.
-pub fn chunk_region(map: &Map, b: sauer_core::Aabb, max_bytes: usize) -> Vec<ClipboardPayload> {
+/// The region as it is in `map`, as few clipboards as clients accept. Each
+/// paste makes the client rebuild what it touches, so fewer is faster; the
+/// only limit is the client's unpacked size.
+pub fn chunk_region(map: &Map, b: Aabb) -> Vec<ClipboardPayload> {
     let mut out = Vec::new();
-    do_chunk(map, b.min, b.max, max_bytes, &mut out);
+    do_chunk(map, b.min, b.max, &mut out);
     out
 }
 
-fn do_chunk(
-    map: &Map,
-    min: [i32; 3],
-    max: [i32; 3],
-    max_bytes: usize,
-    out: &mut Vec<ClipboardPayload>,
-) {
+fn do_chunk(map: &Map, min: [i32; 3], max: [i32; 3], out: &mut Vec<ClipboardPayload>) {
     let (padded_min, [sx, sy, sz], grid) = sauer_map::block::region_layout(map, min, max);
     let shaped = sauer_map::octree::max_shaped_leaf(&map.root, [0; 3], map.size, min, max);
 
@@ -87,16 +72,7 @@ fn do_chunk(
     let payload =
         sauer_map::block::generate_clipboard_for_region(map, padded_min, [sx, sy, sz], grid);
 
-    let fits = payload.uncompressed().len() <= MAX_CLIENT_UNPACK_LEN
-        && (max_bytes == usize::MAX || {
-            let packet = channel1::ClipboardServer {
-                client_num: sauer_proto::data::Cn(0),
-                payload: Some(payload.clone()),
-            };
-            let mut buf = Vec::new();
-            <channel1::ClipboardServer as Encode<S2C<Chan1>>>::encode(&packet, &mut buf);
-            buf.len() <= max_bytes
-        });
+    let fits = payload.uncompressed().len() <= MAX_CLIENT_UNPACK_LEN;
 
     if fits || cannot_split {
         out.push(payload);
@@ -131,7 +107,7 @@ fn do_chunk(
         }
 
         for (c_min, c_max) in sub_boxes {
-            do_chunk(map, c_min, c_max, max_bytes, out);
+            do_chunk(map, c_min, c_max, out);
         }
     }
 }

@@ -93,7 +93,7 @@ pub fn recompose_traps(server: &std::sync::Arc<Server>) {
         let map = &state.map;
         let payloads = changed
             .into_iter()
-            .flat_map(|b| sauer_kit::paste::chunk_region(map, b, usize::MAX))
+            .flat_map(|b| sauer_kit::paste::chunk_region(map, b))
             .collect();
 
         crate::map_sync::paste_everywhere(server, payloads);

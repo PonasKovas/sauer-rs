@@ -224,7 +224,7 @@ fn ghost(map: &mut Map, target: Target) -> Vec<ClipboardPayload> {
     let cell = cell_box(key);
     let (o, s, grid, saved) = sauer_map::block::generate_region_clipboard(map, cell);
     build_button(map, pos, size, orient, verdict.color(), true);
-    let out = sauer_kit::paste::restore_payloads(map, cell);
+    let out = sauer_kit::paste::chunk_region(map, cell);
     if let Some(sel) = super::vault::sel(map, o, s, grid) {
         map.apply_block(&sel, saved.nodes, false);
     }
@@ -234,7 +234,7 @@ fn ghost(map: &mut Map, target: Target) -> Vec<ClipboardPayload> {
 /// Paste packets putting the server's version back where `target` was drawn.
 fn unghost(map: &Map, target: Target) -> Vec<ClipboardPayload> {
     match target {
-        Target::Cell(key, _) => sauer_kit::paste::restore_payloads(map, cell_box(key)),
+        Target::Cell(key, _) => sauer_kit::paste::chunk_region(map, cell_box(key)),
         _ => Vec::new(),
     }
 }
