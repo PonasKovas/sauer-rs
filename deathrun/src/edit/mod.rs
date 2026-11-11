@@ -373,11 +373,7 @@ impl Plugin for DeathrunEdit {
     }
 
     async fn replace(&self, ctx: &mut Context, packet: &channel1::Replace) -> Flow {
-        let size = get_server_state(ctx.server()).read().map.size;
-        let bounds = match packet.in_sel {
-            true => packet.sel.bounds(),
-            false => Aabb::cube([0; 3], size),
-        };
+        let bounds = coop_edit::replace_bounds(&get_server_state(ctx.server()).read().map, packet);
         guard::geometry_edit(ctx, bounds, |map| coop_edit::replace(map, packet));
         Flow::Continue
     }
@@ -461,11 +457,8 @@ impl Plugin for DeathrunEdit {
 
         let payload = server.players.with(id, |p| p.clipboard.clone()).flatten();
         if let Some(payload) = payload {
-            let mut sel = packet.sel.clone();
-            sel.s = payload.sel.s;
-            guard::geometry_edit(ctx, sel.bounds(), |map| {
-                coop_edit::paste(map, packet, &payload)
-            });
+            let bounds = coop_edit::paste_bounds(packet, &payload);
+            guard::geometry_edit(ctx, bounds, |map| coop_edit::paste(map, packet, &payload));
         }
         Flow::Continue
     }

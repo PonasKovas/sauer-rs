@@ -14,7 +14,6 @@ use sauer_proto::{Client, channel1, channel2};
 use sauer_server::Server;
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Duration;
 
 /// Pastes `payloads` on every client as the server bot, then fixes what a
 /// paste breaks (see-through buttons, the placement preview). Runs in its
@@ -117,7 +116,7 @@ fn player_start_for(ent: &Entity, evil: bool, sides: Sides) -> Option<Entity> {
 /// a new empty map, the vars that differ, then the geometry as pastes and
 /// the entities with player starts for their side (`evil` is the
 /// terrorist, if any).
-pub async fn rebuild(server: &Server, targets: &[u64], map: &Map, evil: Option<u64>) {
+pub fn rebuild(server: &Server, targets: &[u64], map: &Map, evil: Option<u64>) {
     if targets.is_empty() {
         return;
     }
@@ -136,7 +135,7 @@ pub async fn rebuild(server: &Server, targets: &[u64], map: &Map, evil: Option<u
     // Sent all at once, but in a random order: on maps big enough to take a
     // while, it looks better building up than sweeping across.
     rand::seq::SliceRandom::shuffle(payloads.as_mut_slice(), &mut rand::thread_rng());
-    paste::send(server, targets, from, payloads, Duration::ZERO).await;
+    paste::send(server, targets, from, payloads);
 
     let sides = Sides::of(map);
     for &id in targets {

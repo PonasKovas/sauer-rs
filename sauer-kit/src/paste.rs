@@ -19,7 +19,7 @@ pub fn restore_payloads(map: &Map, b: Aabb) -> Vec<ClipboardPayload> {
 /// DelCube + clipboard + paste as one packet. Clients keep one clipboard per
 /// client number, so sending these separately would let two concurrent
 /// senders paste each other's clipboards.
-pub fn paste_packets(
+fn paste_packets(
     from: Cn,
     payload: ClipboardPayload,
 ) -> (
@@ -51,34 +51,12 @@ pub fn broadcast(server: &Server, from: Cn, payloads: Vec<ClipboardPayload>) {
     }
 }
 
-/// Like [`broadcast`], waiting `delay` between pastes so clients keep up.
-pub async fn broadcast_slowly(
-    server: &Server,
-    from: Cn,
-    payloads: Vec<ClipboardPayload>,
-    delay: std::time::Duration,
-) {
-    for payload in payloads {
-        server.broadcast(paste_packets(from, payload));
-        tokio::time::sleep(delay).await;
-    }
-}
-
 /// Pastes each payload on the `targets`' clients only.
-pub async fn send(
-    server: &Server,
-    targets: &[u64],
-    from: Cn,
-    payloads: Vec<ClipboardPayload>,
-    delay: std::time::Duration,
-) {
+pub fn send(server: &Server, targets: &[u64], from: Cn, payloads: Vec<ClipboardPayload>) {
     for payload in payloads {
         let packets = paste_packets(from, payload);
         for &id in targets {
             server.send(id, &packets);
-        }
-        if !delay.is_zero() {
-            tokio::time::sleep(delay).await;
         }
     }
 }

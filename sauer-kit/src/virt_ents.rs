@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 /// Stamped into the 5th attribute of every virtual entity, which none of the
 /// entity types used for them read. Clients save virtual entities into the
 /// `.ogz` like any other, so maps are cleaned of them on load.
-pub const VIRT_MARK: i32 = 7331;
+const VIRT_MARK: i32 = 7331;
 
 const PLACEHOLDER_ATTRS: [i16; 5] = [0, 0, 0, 0, VIRT_MARK as i16];
 

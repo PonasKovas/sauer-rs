@@ -117,7 +117,7 @@ pub(super) fn start_round_sequence(
             server.set_spectator(id, true);
         }
 
-        crate::map_sync::rebuild(&server, &ids, &map, evil_id).await;
+        crate::map_sync::rebuild(&server, &ids, &map, evil_id);
 
         let current_evil;
         {
@@ -388,7 +388,7 @@ pub(super) fn send_map_to_client(
 
     let maps_arc = Arc::clone(maps);
     tokio::spawn(async move {
-        crate::map_sync::rebuild(&server, &[target_id], &map, evil_id).await;
+        crate::map_sync::rebuild(&server, &[target_id], &map, evil_id);
 
         if welcome {
             let (is_solo, map_name) = {
