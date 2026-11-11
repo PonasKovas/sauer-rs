@@ -113,9 +113,6 @@ fn player_start_for(ent: &Entity, evil: bool, sides: Sides) -> Option<Entity> {
     Some(ent)
 }
 
-/// How long to wait between pastes of a rebuild, so clients keep up.
-const REBUILD_PASTE_DELAY: Duration = Duration::from_millis(20);
-
 /// Replaces the map `targets` have with `map`, without them reloading:
 /// a new empty map, the vars that differ, then the geometry as pastes and
 /// the entities with player starts for their side (`evil` is the
@@ -134,13 +131,12 @@ pub async fn rebuild(server: &Server, targets: &[u64], map: &Map, evil: Option<u
         start_over(server, id, map, from, known);
     }
 
-    tokio::time::sleep(Duration::from_millis(500)).await;
     let mut payloads =
         paste::chunk_region(map, Aabb::cube([0; 3], map.size), paste::SMALL_PASTE_BYTES);
-    // In a random order: it looks better building up than sweeping across.
+    // Sent all at once, but in a random order: on maps big enough to take a
+    // while, it looks better building up than sweeping across.
     rand::seq::SliceRandom::shuffle(payloads.as_mut_slice(), &mut rand::thread_rng());
-    paste::send(server, targets, from, payloads, REBUILD_PASTE_DELAY).await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    paste::send(server, targets, from, payloads, Duration::ZERO).await;
 
     let sides = Sides::of(map);
     for &id in targets {
