@@ -211,6 +211,7 @@ impl Plugin for DeathrunPlay {
         let server = ctx.server();
         let maps = Arc::clone(&self.maps);
         maps.read().afk.lock().remove(id);
+        maps.write().loading.remove(&id);
         if let Some(known) = server.extra.get::<crate::map_sync::KnownVars>() {
             known.forget(id);
         }
@@ -272,6 +273,12 @@ impl Plugin for DeathrunPlay {
         if actor_is_evil && target_id != actor_id {
             return Flow::Cancel;
         }
+        Flow::Continue
+    }
+
+    async fn spawn_client(&self, ctx: &mut Context, _packet: &channel1::SpawnClient) -> Flow {
+        // The client spawned, so it has applied the map sent before the spawn.
+        self.maps.write().loading.remove(&ctx.id());
         Flow::Continue
     }
 

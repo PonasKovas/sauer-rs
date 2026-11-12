@@ -37,6 +37,18 @@ impl RoundState {
     }
 }
 
+/// How long a round waits for slow clients to load the map before starting
+/// without them.
+const LOAD_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Freezes or unfreezes the game on every client.
+fn set_paused(server: &Server, is_paused: bool) {
+    server.broadcast(&channel1::PauseGameServer {
+        is_paused,
+        client_num: None,
+    });
+}
+
 pub(super) fn start_round_sequence(
     server: Arc<Server>,
     maps: Arc<RwLock<PlayMaps>>,
@@ -51,6 +63,10 @@ pub(super) fn start_round_sequence(
         // Abort previous loading task if any, to prevent geometry interleaving
         if let Some(task) = lock.round_task.take() {
             task.abort();
+            // It may have frozen the game to wait for the map.
+            if lock.round_state == RoundState::MapLoading {
+                set_paused(&server, false);
+            }
         }
 
         lock.round_epoch += 1;
@@ -58,6 +74,7 @@ pub(super) fn start_round_sequence(
         lock.round_state = RoundState::MapLoading;
         lock.spawned_this_round.clear();
         lock.finished_players.clear();
+        lock.loading.clear();
         lock.evil_id = None;
 
         if lock.rotation_idx >= lock.rotation.len() {
@@ -117,20 +134,13 @@ pub(super) fn start_round_sequence(
             server.set_spectator(id, true);
         }
 
+        // Everyone stays frozen until everyone has the map, so nobody starts
+        // ahead of the players still loading it.
+        set_paused(&server, true);
         crate::map_sync::rebuild(&server, &ids, &map, evil_id);
 
-        let current_evil;
-        {
-            let mut lock = maps_clone.write();
-            if lock.round_epoch != my_epoch {
-                return;
-            }
-            lock.round_state = RoundState::Playing {
-                started: Instant::now(),
-            };
-            current_evil = lock.evil_id;
-        }
-
+        let current_evil = maps_clone.read().evil_id;
+        maps_clone.write().loading = ids.iter().copied().collect();
         for &id in &ids {
             if !server.players.contains(id) {
                 continue;
@@ -149,6 +159,36 @@ pub(super) fn start_round_sequence(
             });
             maps_clone.write().spawned_this_round.insert(id);
         }
+
+        // A client answers the spawn only after the map packets before it.
+        let deadline = Instant::now() + LOAD_TIMEOUT;
+        loop {
+            {
+                let lock = maps_clone.read();
+                if lock.round_epoch != my_epoch {
+                    return;
+                }
+                if lock.loading.is_empty() {
+                    break;
+                }
+            }
+            if Instant::now() >= deadline {
+                break;
+            }
+            sleep(Duration::from_millis(50)).await;
+        }
+
+        {
+            let mut lock = maps_clone.write();
+            if lock.round_epoch != my_epoch {
+                return;
+            }
+            lock.loading.clear();
+            let started = Instant::now();
+            lock.round_state = RoundState::Playing { started };
+            lock.afk.lock().restart_clocks(started);
+        }
+        set_paused(&server, false);
 
         let evil_name = current_evil
             .and_then(|id| server.players.with(id, |p| p.name.strip_colors().to_utf8()));

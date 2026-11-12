@@ -39,6 +39,14 @@ impl Afk {
         }
     }
 
+    /// Counts everyone as having just moved, for a round starting at `now`.
+    pub fn restart_clocks(&mut self, now: Instant) {
+        for t in self.last_move.values_mut() {
+            *t = now;
+        }
+        self.warned.clear();
+    }
+
     pub fn remove(&mut self, id: u64) {
         self.last_pos.remove(&id);
         self.last_move.remove(&id);

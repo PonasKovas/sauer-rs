@@ -25,6 +25,9 @@ pub struct PlayMaps {
     pub round_task: Option<tokio::task::JoinHandle<()>>,
     pub spawned_this_round: HashSet<u64>,
     pub finished_players: Vec<(u64, Duration)>,
+    /// Players whose client hasn't answered the round's spawn yet, so
+    /// may still be loading the map.
+    pub loading: HashSet<u64>,
     /// Its own lock: every position packet updates it.
     pub afk: parking_lot::Mutex<Afk>,
 }
@@ -42,6 +45,7 @@ impl Default for PlayMaps {
             round_task: None,
             spawned_this_round: HashSet::new(),
             finished_players: Vec::new(),
+            loading: HashSet::new(),
             afk: Default::default(),
         }
     }
