@@ -16,8 +16,13 @@ TRIPLE=x86_64-unknown-linux-gnu
 TARGET="$TRIPLE.$GLIBC"
 export CARGO_TARGET_DIR="$PWD/target/portable"
 DEPS="$CARGO_TARGET_DIR/$TRIPLE/release/deps"
+# The debug info gets stripped below anyway, and generating it is about a
+# third of the final crate's build time.
+export CARGO_PROFILE_RELEASE_DEBUG=false
 
-ZIG_PATH=$(nix-build '<nixpkgs>' -A zig -A cargo-zigbuild --no-out-link | sed 's|$|/bin|' | paste -sd:)
+# Out-links are gc roots, so the daily nix gc doesn't make the next build
+# download zig again.
+ZIG_PATH=$(nix-build '<nixpkgs>' -A zig -A cargo-zigbuild --out-link "$CARGO_TARGET_DIR/zig" | sed 's|$|/bin|' | paste -sd:)
 
 zigbuild() {
     nix-shell --run "PATH=$ZIG_PATH:\$PATH cargo zigbuild --release --target $TARGET $*"
