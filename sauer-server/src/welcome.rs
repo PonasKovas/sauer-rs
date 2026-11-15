@@ -55,28 +55,12 @@ impl Server {
         }
 
         // Send the new player a resume snapshot of all existing players.
-        let clients = self
-            .joined_ids()
-            .into_iter()
-            .filter(|&other| other != id)
-            .filter_map(|other| {
-                let other_cn = self.get_cn(other)?;
-                self.players
-                    .with(other, |pd| {
-                        pd.state.clone().map(|player_state| ClientResumeState {
-                            client_num: other_cn,
-                            state: pd.status.client_state(),
-                            frags: pd.frags,
-                            flags: pd.flags,
-                            deaths: pd.deaths,
-                            quad_millis: pd.quad_millis,
-                            player_state,
-                        })
-                    })
-                    .flatten()
-            })
-            .collect();
-        self.send(id, &Resume { clients });
+        self.send(
+            id,
+            &Resume {
+                clients: self.resume_states(Some(id)),
+            },
+        );
 
         for (cn, fake) in &self.fake_players {
             self.send(
@@ -138,5 +122,42 @@ impl Server {
         } else {
             self.broadcast_spawn_state(id);
         }
+    }
+
+    /// Sends `id` every player's state, their own too. A client sent
+    /// N_MAPCHANGE on its own (others staying on their map) resets every
+    /// player's life sequence, its own as well, and until this it drops
+    /// their positions and they drop its.
+    pub fn send_resume(&self, id: u64) {
+        self.send(
+            id,
+            &Resume {
+                clients: self.resume_states(None),
+            },
+        );
+    }
+
+    /// Every joined player's state but `except`'s, for N_RESUME.
+    fn resume_states(&self, except: Option<u64>) -> Vec<ClientResumeState> {
+        self.joined_ids()
+            .into_iter()
+            .filter(|&other| Some(other) != except)
+            .filter_map(|other| {
+                let other_cn = self.get_cn(other)?;
+                self.players
+                    .with(other, |pd| {
+                        pd.state.clone().map(|player_state| ClientResumeState {
+                            client_num: other_cn,
+                            state: pd.status.client_state(),
+                            frags: pd.frags,
+                            flags: pd.flags,
+                            deaths: pd.deaths,
+                            quad_millis: pd.quad_millis,
+                            player_state,
+                        })
+                    })
+                    .flatten()
+            })
+            .collect()
     }
 }

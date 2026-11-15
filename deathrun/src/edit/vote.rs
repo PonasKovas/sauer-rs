@@ -206,6 +206,9 @@ impl MapVotes {
 fn release(server: &Server, id: u64) {
     server.set_send_filter(id, MessageSet::EMPTY);
     server.set_shown_privilege(id, Privilege::None);
+    // Their N_MAPCHANGE reset everyone's life sequence on their client, so
+    // they and the others would drop each other's positions.
+    server.send_resume(id);
 }
 
 /// Who may upload a map: anyone on an open server, masters, and voters.
