@@ -2,12 +2,13 @@
 
 use super::vote::MapVotes;
 use crate::map_state::{DeathrunState, get_server_state, update_server_items};
+use crate::map_sync::MapLoads;
 use crate::trap::persist;
 use crate::ui;
 use bytes::Bytes;
 use cube_string::IntoCubeStringLossy;
 use sauer_map::Map;
-use sauer_proto::{channel1, channel2, data::GameMode};
+use sauer_proto::{channel1, data::GameMode};
 use sauer_server::{Flow, Server};
 use std::sync::Arc;
 use tracing::{info, warn};
@@ -16,8 +17,6 @@ use tracing::{info, warn};
 struct Parsed {
     state: DeathrunState,
     warnings: Vec<String>,
-    /// The map as clients get it.
-    file: Vec<u8>,
 }
 
 /// `/sendmap`: checks the player may upload, then parses the map in the
@@ -96,28 +95,16 @@ fn parse(data: &[u8]) -> Result<Parsed, String> {
         warnings.push(format!("Could not update the trap vault: {e}"));
     }
 
-    let file = state
-        .map
-        .to_ogz_bytes_merged(flate2::Compression::fast())
-        .map_err(|e| e.to_string())?;
     info!(
         "Map loaded: [Parse: {parsed_in:?}] [Total: {:?}]",
         start.elapsed()
     );
-    Ok(Parsed {
-        state,
-        warnings,
-        file,
-    })
+    Ok(Parsed { state, warnings })
 }
 
 /// Makes the parsed map the server's and sends it to everyone.
 fn install(server: &Arc<Server>, id: u64, parsed: Parsed, size: usize) {
-    let Parsed {
-        state,
-        warnings,
-        file,
-    } = parsed;
+    let Parsed { state, warnings } = parsed;
     let traps = state.traps.len();
     let world_size = state.map.size;
     {
@@ -135,9 +122,11 @@ fn install(server: &Arc<Server>, id: u64, parsed: Parsed, size: usize) {
         *s = state;
     }
     // Everyone gets this map below, voters too.
-    let name = MapVotes::get(server)
-        .end_all(server, id)
-        .unwrap_or_else(|| "untitled".lossy_cubestring());
+    MapVotes::get(server).end_all(server);
+    let loads = MapLoads::get(server);
+    // Named as the uploader's client has it (their vote, if they voted),
+    // so everyone loads it with that map's .cfg.
+    let name = loads.name_of(id).unwrap_or_default();
     info!("id {id} uploaded a map (world_size={world_size}); state loaded");
     {
         let mut game = server.game.write();
@@ -157,7 +146,9 @@ fn install(server: &Arc<Server>, id: u64, parsed: Parsed, size: usize) {
             text: format!("\x0C6[TRAP]\x0C7 {w}").lossy_cubestring(),
         });
     }
-    server.broadcast(&channel2::SendMap { data: file });
+    for client in server.joined_ids() {
+        loads.send(server, client);
+    }
     ui::send(server, id, ui::body("Map successfully uploaded!"));
 }
 
@@ -169,6 +160,11 @@ pub(super) fn vote(server: &Arc<Server>, id: u64, packet: &channel1::MapVote) ->
     let busy = get_server_state(server).read().mode.busy_reason();
     if let Some(why) = busy {
         ui::send_warn(server, id, &format!("Cannot vote for a map while {why}."));
+        return Flow::Cancel;
+    }
+    // A map file still on its way would load over the voted map.
+    if MapLoads::get(server).is_loading(id) {
+        ui::send_warn(server, id, "Wait until the map has loaded.");
         return Flow::Cancel;
     }
     let votes = MapVotes::get(server);

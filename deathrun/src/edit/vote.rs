@@ -3,6 +3,7 @@
 //! else, so it gets no map edits, and it's shown master so the client lets
 //! it /sendmap while spectating.
 
+use crate::map_sync::MapLoads;
 use crate::ui;
 use cube_string::CubeString;
 use parking_lot::Mutex;
@@ -40,7 +41,6 @@ const TIMEOUT_SECS: u64 = 15;
 const COUNTDOWN: [u64; 5] = [10, 5, 3, 2, 1];
 
 struct Vote {
-    map: CubeString,
     /// The running countdown, if any; a countdown that finds another (or
     /// none) here has been replaced and stops.
     timer: Option<u64>,
@@ -89,13 +89,7 @@ impl MapVotes {
         let is_new = {
             let mut votes = self.votes.lock();
             let is_new = !votes.contains_key(&id);
-            votes.insert(
-                id,
-                Vote {
-                    map: map.clone(),
-                    timer: None,
-                },
-            );
+            votes.insert(id, Vote { timer: None });
             is_new
         };
         if is_new {
@@ -103,6 +97,8 @@ impl MapVotes {
             server.set_spectator(id, true);
             server.set_shown_privilege(id, Privilege::Master);
         }
+        // Their client loads it under that name, and reports the load.
+        MapLoads::get(server).expect_load(id, map.clone());
         server.send(
             id,
             &channel1::MapChange {
@@ -179,20 +175,16 @@ impl MapVotes {
         }
         release(server, id);
         ui::send_map_vote_cancelled(server, id, why);
-        crate::map_sync::send_map_file(server, id);
+        MapLoads::get(server).send(server, id);
     }
 
     /// A map was installed and is going out to everyone, so every vote is
-    /// over. Returns the name `uploader` voted for, if they did.
-    pub fn end_all(&self, server: &Server, uploader: u64) -> Option<CubeString> {
+    /// over.
+    pub fn end_all(&self, server: &Server) {
         let votes = std::mem::take(&mut *self.votes.lock());
         for &id in votes.keys() {
             release(server, id);
         }
-        votes
-            .into_iter()
-            .find(|(id, _)| *id == uploader)
-            .map(|(_, v)| v.map)
     }
 
     /// The voter left; nothing to undo on their side.

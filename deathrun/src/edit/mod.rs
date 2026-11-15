@@ -4,6 +4,7 @@ mod vote;
 
 use crate::aim::Aim;
 use crate::map_state::{DeathrunState, from_spectator, get_server_state, with_map_state_mut};
+use crate::map_sync::MapLoads;
 use crate::trap::frame;
 use crate::trap::{commands::Command, guard};
 use crate::ui;
@@ -25,20 +26,13 @@ use sauer_server::{
 use tracing::info;
 use vote::MapVotes;
 
-/// Where a joining player is in the map load sequence. The info wall is held
-/// back until the map is loaded so the client's own map output doesn't bury it.
-enum WelcomeStep {
-    /// Waiting for the client to load the map from N_MAPCHANGE.
-    InitialLoad,
-    /// The map was sent with N_SENDMAP, waiting for the client to load it.
-    SentMap,
-}
-
 pub struct DeathrunEdit {
     player_dirs: DashMap<u64, Direction>,
     last_particle_update: DashMap<u64, tokio::time::Instant>,
     highlights: crate::trap::highlight::Highlights,
-    pending_welcome: DashMap<u64, WelcomeStep>,
+    /// Joined players whose info wall waits until they have the server's
+    /// map, so the client's own map output doesn't bury it.
+    awaiting_welcome: dashmap::DashSet<u64>,
     notes: crate::ServerNotes,
 }
 
@@ -48,7 +42,7 @@ impl DeathrunEdit {
             player_dirs: DashMap::new(),
             last_particle_update: DashMap::new(),
             highlights: Default::default(),
-            pending_welcome: DashMap::new(),
+            awaiting_welcome: Default::default(),
             notes: Default::default(),
         }
     }
@@ -72,8 +66,9 @@ impl Plugin for DeathrunEdit {
         self.player_dirs.remove(&id);
         self.last_particle_update.remove(&id);
         self.highlights.forget(id);
-        self.pending_welcome.remove(&id);
+        self.awaiting_welcome.remove(&id);
         MapVotes::get(ctx.server()).forget(id);
+        MapLoads::get(ctx.server()).forget(id);
         crate::trap::placement::forget_seethrough(ctx.server(), id);
         crate::trap::place::cancel_for(ctx.server(), id, "the player left");
 
@@ -95,6 +90,7 @@ impl Plugin for DeathrunEdit {
         };
         server.extra.insert(RwLock::new(state));
         server.extra.insert(MapVotes::default());
+        server.extra.insert(MapLoads::default());
         server
             .extra
             .insert(crate::trap::placement::SeeThrough::default());
@@ -255,6 +251,8 @@ impl Plugin for DeathrunEdit {
     async fn map_crc(&self, ctx: &mut Context, _packet: &channel1::MapCrc) -> Flow {
         let id = ctx.id();
         let server = ctx.server();
+        let loads = MapLoads::get(server);
+        loads.loaded(server, id);
         // A voter loaded their own map, which none of the below is about.
         if MapVotes::get(server).has(id) {
             return Flow::Continue;
@@ -282,14 +280,8 @@ impl Plugin for DeathrunEdit {
             }
         }
 
-        if let Some((_, step)) = self.pending_welcome.remove(&id) {
-            if matches!(step, WelcomeStep::InitialLoad) {
-                crate::map_sync::send_map_file(server, id);
-                info!("sent map state to id {id} after welcome");
-                self.pending_welcome.insert(id, WelcomeStep::SentMap);
-            } else {
-                ui::send_welcome_edit(server, id);
-            }
+        if !loads.is_loading(id) && self.awaiting_welcome.remove(&id).is_some() {
+            ui::send_welcome_edit(server, id);
         }
         Flow::Continue
     }
@@ -308,8 +300,11 @@ impl Plugin for DeathrunEdit {
             server.set_master_mode(MasterMode::Locked);
         }
 
-        // The map and the info wall go out from map_crc once the client has loaded.
-        self.pending_welcome.insert(id, WelcomeStep::InitialLoad);
+        // The welcome sent N_MAPCHANGE; the map file goes out once that's
+        // loaded, and the info wall once the file is.
+        let name = server.game.read().map_name.clone();
+        MapLoads::get(server).welcomed(id, name);
+        self.awaiting_welcome.insert(id);
     }
 
     async fn get_map(&self, ctx: &mut Context, _packet: &channel1::GetMap) -> Flow {
@@ -320,8 +315,8 @@ impl Plugin for DeathrunEdit {
             votes.cancel(ctx.server(), id, "asked for the server's map");
             return Flow::Cancel;
         }
-        crate::map_sync::send_map_file(ctx.server(), id);
-        info!("sent map state to id {id} on N_GETMAP");
+        MapLoads::get(ctx.server()).send(ctx.server(), id);
+        info!("sending map state to id {id} on N_GETMAP");
         Flow::Cancel
     }
 
@@ -469,7 +464,12 @@ impl Plugin for DeathrunEdit {
         let busy = get_server_state(server).read().mode.busy_reason();
         if let Some(why) = busy {
             ui::send_warn(server, id, &format!("Cannot use newmap while {why}."));
-            crate::map_sync::send_map_file(ctx.server(), id);
+            let loads = MapLoads::get(server);
+            // Their new map has no name (an enlarge keeps it).
+            if packet.size >= 0 {
+                loads.renamed(id, CubeString::new());
+            }
+            loads.send(server, id);
             return Flow::Cancel;
         }
         let server = ctx.server();
@@ -481,6 +481,19 @@ impl Plugin for DeathrunEdit {
                 map: Map::new_empty(world_size),
                 ..Default::default()
             };
+            drop(state);
+            // Like the engine: every client's new map has no name.
+            server.game.write().map_name = CubeString::new();
+            // The sender already loaded theirs and reported it; everyone
+            // else loads it once base relays it (voters don't get it).
+            let loads = MapLoads::get(server);
+            let votes = MapVotes::get(server);
+            loads.renamed(id, CubeString::new());
+            for other in server.joined_ids() {
+                if other != id && !votes.has(other) {
+                    loads.expect_load(other, CubeString::new());
+                }
+            }
             return Flow::Continue;
         }
 

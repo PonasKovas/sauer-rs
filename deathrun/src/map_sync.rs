@@ -3,13 +3,14 @@
 //! file.
 
 use crate::map_state::get_server_state;
+use cube_string::CubeString;
 use dashmap::DashMap;
 use ogz_rs::data::{Entity, EntityType, Variable};
 use sauer_core::Aabb;
 use sauer_kit::coop_edit::edit_ent_packet;
 use sauer_kit::paste;
 use sauer_map::Map;
-use sauer_proto::data::{ClipboardPayload, Cn, SelInfo};
+use sauer_proto::data::{ClipboardPayload, Cn, GameMode, SelInfo};
 use sauer_proto::{Client, channel1, channel2};
 use sauer_server::Server;
 use std::collections::HashMap;
@@ -42,21 +43,148 @@ fn after_paste(server: &Server) {
     crate::trap::place::repaint(server);
 }
 
-/// Sends the server's map as a file, as for `/getmap`.
-pub fn send_map_file(server: &Arc<Server>, id: u64) {
-    let server = Arc::clone(server);
-    tokio::spawn(async move {
-        let map = get_server_state(&server).read().map.clone();
-        let bytes = tokio::task::spawn_blocking(move || {
-            map.to_ogz_bytes_merged(flate2::Compression::fast())
-        })
-        .await;
-        match bytes {
-            Ok(Ok(data)) => server.send(id, &channel2::SendMap { data }),
-            Ok(Err(e)) => tracing::error!("failed to serialize map state: {e}"),
-            Err(e) => tracing::error!("serializing the map panicked: {e}"),
+/// Getting the server's map file to clients. The file has no name: a client
+/// loads it under the name of the map it has, and runs that name's .cfg
+/// (texture slots, sky). So a client with another name first gets
+/// N_MAPCHANGE. The file goes on channel 2, which isn't ordered with
+/// channel 1, so it only goes out once the client has reported (N_MAPCRC)
+/// every map load it was given; then nothing can load over it.
+///
+/// The client sends one N_MAPCRC per map load, and in coop every load is
+/// one the server knows of: its N_MAPCHANGE or file, a vote, a /newmap.
+#[derive(Default)]
+pub struct MapLoads(DashMap<u64, Load>);
+
+#[derive(Default)]
+struct Load {
+    /// The map the client has, or is switching to.
+    name: CubeString,
+    /// Map loads the client has yet to report.
+    loads: u32,
+    /// The server's map file goes out once `loads` is 0.
+    needs_file: bool,
+}
+
+impl MapLoads {
+    pub fn get(server: &Server) -> &Self {
+        server
+            .extra
+            .get()
+            .expect("DeathrunEdit::init sets up MapLoads")
+    }
+
+    /// Sends `id` the server's map, under the server's map name.
+    pub fn send(&self, server: &Arc<Server>, id: u64) {
+        let name = server.game.read().map_name.clone();
+        let switch = {
+            let mut load = self.0.entry(id).or_default();
+            let switch = load.name != name;
+            if switch {
+                load.name = name.clone();
+                load.loads += 1;
+            }
+            load.needs_file = true;
+            switch
+        };
+        if switch {
+            server.send(
+                id,
+                &channel1::MapChange {
+                    map_name: name,
+                    mode: GameMode::CoopEdit,
+                    has_items: false,
+                },
+            );
+            // A map change resets every player's life sequence on that client.
+            server.send_resume(id);
         }
-    });
+        self.settle(server, id);
+    }
+
+    /// The welcome sent `id` N_MAPCHANGE for `name`; the file follows.
+    pub fn welcomed(&self, id: u64, name: CubeString) {
+        let mut load = self.0.entry(id).or_default();
+        load.name = name;
+        load.loads += 1;
+        load.needs_file = true;
+    }
+
+    /// `id`'s client was sent a load of `name` the server's map isn't
+    /// behind: a vote's N_MAPCHANGE, someone's /newmap.
+    pub fn expect_load(&self, id: u64, name: CubeString) {
+        let mut load = self.0.entry(id).or_default();
+        load.name = name;
+        load.loads += 1;
+    }
+
+    /// `id`'s client loaded `name` by itself and already reported it: its
+    /// own /newmap.
+    pub fn renamed(&self, id: u64, name: CubeString) {
+        self.0.entry(id).or_default().name = name;
+    }
+
+    /// `id`'s N_MAPCRC: their client finished a map load.
+    pub fn loaded(&self, server: &Arc<Server>, id: u64) {
+        if let Some(mut load) = self.0.get_mut(&id) {
+            load.loads = load.loads.saturating_sub(1);
+        }
+        self.settle(server, id);
+    }
+
+    /// Whether `id` is still on its way to the server's map.
+    pub fn is_loading(&self, id: u64) -> bool {
+        self.0.get(&id).is_some_and(|l| l.loads > 0 || l.needs_file)
+    }
+
+    /// The map `id`'s client has (or is switching to), if known.
+    pub fn name_of(&self, id: u64) -> Option<CubeString> {
+        self.0.get(&id).map(|l| l.name.clone())
+    }
+
+    pub fn forget(&self, id: u64) {
+        self.0.remove(&id);
+    }
+
+    /// Sends the owed file once every load before it is done.
+    fn settle(&self, server: &Arc<Server>, id: u64) {
+        let ready = self.0.get_mut(&id).is_some_and(|mut load| {
+            let ready = load.loads == 0 && load.needs_file;
+            if ready {
+                load.needs_file = false;
+                load.loads += 1;
+            }
+            ready
+        });
+        if !ready {
+            return;
+        }
+        let server = Arc::clone(server);
+        tokio::spawn(async move {
+            let map = get_server_state(&server).read().map.clone();
+            let bytes = tokio::task::spawn_blocking(move || {
+                map.to_ogz_bytes_merged(flate2::Compression::fast())
+            })
+            .await;
+            let sent = match bytes {
+                Ok(Ok(data)) => {
+                    server.send(id, &channel2::SendMap { data });
+                    true
+                }
+                Ok(Err(e)) => {
+                    tracing::error!("failed to serialize map state: {e}");
+                    false
+                }
+                Err(e) => {
+                    tracing::error!("serializing the map panicked: {e}");
+                    false
+                }
+            };
+            if !sent {
+                // Nothing to load after all.
+                Self::get(&server).loaded(&server, id);
+            }
+        });
+    }
 }
 
 /// Map vars each client has, so a rebuild only sends the ones that differ.
