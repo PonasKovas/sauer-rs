@@ -69,8 +69,7 @@ impl Server {
     /// goes by the real one, and others see the real one.
     /// `Privilege::None` shows the real one again.
     pub fn set_shown_privilege(&self, id: u64, privilege: Privilege) {
-        self.players
-            .with_mut(id, |p| p.shown_privilege = privilege);
+        self.players.with_mut(id, |p| p.shown_privilege = privilege);
         self.send_current_master(id);
     }
 }

@@ -57,6 +57,7 @@ pub mod route;
 pub mod server_query;
 
 pub use error::ParseError;
+pub use internal::constants::msg;
 pub use messages::{
     channel0::{self, Chan0Client, Chan0Server},
     channel1::{self, Chan1Client, Chan1Server, Client},
@@ -64,7 +65,6 @@ pub use messages::{
 };
 pub use reader::Reader;
 pub use session::Session;
-pub use internal::constants::msg;
 pub use writer::{MessageSet, PacketDescriptor, PacketSequence, SendMode, Writer};
 
 pub use cube_string;
