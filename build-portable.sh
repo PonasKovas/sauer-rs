@@ -15,7 +15,7 @@ GLIBC="${GLIBC:-2.28}"
 TRIPLE=x86_64-unknown-linux-gnu
 TARGET="$TRIPLE.$GLIBC"
 export CARGO_TARGET_DIR="$PWD/target/portable"
-DEPS="$CARGO_TARGET_DIR/$TRIPLE/release/deps"
+RELEASE="$CARGO_TARGET_DIR/$TRIPLE/release"
 # The debug info gets stripped below anyway, and generating it is about a
 # third of the final crate's build time.
 export CARGO_PROFILE_RELEASE_DEBUG=false
@@ -41,7 +41,9 @@ build_server() {
 strip_deplibs() {
     local work changed=1
     work=$(mktemp -d)
-    for rlib in "$DEPS"/liblenet_sys-*.rlib; do
+    # Older cargo puts rlibs in deps/, newer in build/<crate>/<hash>/out/.
+    for rlib in "$RELEASE"/deps/liblenet_sys-*.rlib "$RELEASE"/build/lenet-sys/*/out/liblenet_sys-*.rlib; do
+        [ -e "$rlib" ] || continue
         (cd "$work" && rm -f lenet.o && ar x "$rlib" lenet.o)
         if readelf -S "$work/lenet.o" | grep '\.deplibs' >/dev/null; then
             objcopy --remove-section=.deplibs "$work/lenet.o"
