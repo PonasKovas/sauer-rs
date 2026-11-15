@@ -217,6 +217,15 @@ impl Server {
         }
     }
 
+    /// Stops `id`'s client getting the messages in `skip`, from every send and
+    /// broadcast, until it's set again. `MessageSet::EMPTY` lets everything
+    /// through. A reconnect starts with nothing skipped.
+    pub fn set_send_filter(&self, id: u64, skip: sauer_proto::MessageSet) {
+        if let Some(peer) = self.clients.get(&id) {
+            peer.set_skip(skip);
+        }
+    }
+
     // ── Connection management ─────────────────────────────────────────────────
 
     /// Initiate a graceful disconnect. The client is removed from the map only

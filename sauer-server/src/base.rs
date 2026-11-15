@@ -71,13 +71,26 @@ impl<P: Plugin> Base<P> {
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-/// Relay a coop-edit packet from `id` to all other clients, but only in CoopEdit mode.
-fn relay_coop<T>(server: &Server, id: u64, pkt: &T)
+/// Like the engine, map edits from spectators aren't relayed. Base runs
+/// after every plugin, so a plugin that tracks the map checks this itself.
+/// Unlike the engine, that holds for a privileged spectator's `/newmap` too,
+/// which only a modded client sends (spectators can't enter edit mode).
+fn spectator_edit(ctx: &Context) -> bool {
+    ctx.server()
+        .players
+        .with(ctx.id(), |p| p.status == Status::Spectator)
+        .unwrap_or(true)
+}
+
+/// Relay a coop-edit packet from `id` to all other clients, but only in
+/// CoopEdit mode and not from a spectator.
+fn relay_coop<T>(ctx: &Context, pkt: &T)
 where
     Client<T>: sauer_proto::PacketSequence<sauer_proto::route::S2C<sauer_proto::route::Chan1>>,
     T: Clone + sauer_proto::PacketDescriptor + std::fmt::Debug,
 {
-    if server.game.read().mode != GameMode::CoopEdit {
+    let (server, id) = (ctx.server(), ctx.id());
+    if server.game.read().mode != GameMode::CoopEdit || spectator_edit(ctx) {
         return;
     }
     server.relay_from(id, pkt.clone());
@@ -953,31 +966,31 @@ impl<P: Plugin> Plugin for Base<P> {
     // ── Coop-edit ─────────────────────────────────────────────────────────────
 
     async fn edit_tex(&self, ctx: &mut Context, packet: &channel1::EditTex) -> Flow {
-        relay_coop(ctx.server(), ctx.id(), packet);
+        relay_coop(ctx, packet);
         Flow::Continue
     }
     async fn edit_face(&self, ctx: &mut Context, packet: &channel1::EditFace) -> Flow {
-        relay_coop(ctx.server(), ctx.id(), packet);
+        relay_coop(ctx, packet);
         Flow::Continue
     }
     async fn replace(&self, ctx: &mut Context, packet: &channel1::Replace) -> Flow {
-        relay_coop(ctx.server(), ctx.id(), packet);
+        relay_coop(ctx, packet);
         Flow::Continue
     }
     async fn edit_v_slot(&self, ctx: &mut Context, packet: &channel1::EditVSlot) -> Flow {
-        relay_coop(ctx.server(), ctx.id(), packet);
+        relay_coop(ctx, packet);
         Flow::Continue
     }
     async fn flip(&self, ctx: &mut Context, packet: &channel1::Flip) -> Flow {
-        relay_coop(ctx.server(), ctx.id(), packet);
+        relay_coop(ctx, packet);
         Flow::Continue
     }
     async fn edit_var(&self, ctx: &mut Context, packet: &channel1::EditVar) -> Flow {
-        relay_coop(ctx.server(), ctx.id(), packet);
+        relay_coop(ctx, packet);
         Flow::Continue
     }
     async fn edit_mat(&self, ctx: &mut Context, packet: &channel1::EditMat) -> Flow {
-        relay_coop(ctx.server(), ctx.id(), packet);
+        relay_coop(ctx, packet);
         Flow::Continue
     }
     async fn edit_mode(&self, ctx: &mut Context, packet: &channel1::EditMode) -> Flow {
@@ -991,23 +1004,26 @@ impl<P: Plugin> Plugin for Base<P> {
         if changed != Some(true) {
             return Flow::Continue;
         }
-        relay_coop(ctx.server(), ctx.id(), packet);
+        relay_coop(ctx, packet);
         Flow::Continue
     }
     async fn rotate(&self, ctx: &mut Context, packet: &channel1::Rotate) -> Flow {
-        relay_coop(ctx.server(), ctx.id(), packet);
+        relay_coop(ctx, packet);
         Flow::Continue
     }
     async fn del_cube(&self, ctx: &mut Context, packet: &channel1::DelCube) -> Flow {
-        relay_coop(ctx.server(), ctx.id(), packet);
+        relay_coop(ctx, packet);
         Flow::Continue
     }
     async fn remip(&self, ctx: &mut Context, packet: &channel1::Remip) -> Flow {
-        relay_coop(ctx.server(), ctx.id(), packet);
+        relay_coop(ctx, packet);
         Flow::Continue
     }
 
     async fn edit_ent(&self, ctx: &mut Context, packet: &channel1::EditEnt) -> Flow {
+        if spectator_edit(ctx) {
+            return Flow::Continue;
+        }
         let id = ctx.id();
         let server = ctx.server();
 
@@ -1033,10 +1049,13 @@ impl<P: Plugin> Plugin for Base<P> {
     }
 
     async fn new_map(&self, ctx: &mut Context, packet: &channel1::NewMap) -> Flow {
+        if spectator_edit(ctx) {
+            return Flow::Continue;
+        }
         if packet.size >= 0 {
             ctx.server().game.write().items.clear();
         }
-        relay_coop(ctx.server(), ctx.id(), packet);
+        relay_coop(ctx, packet);
         Flow::Continue
     }
 
@@ -1115,6 +1134,9 @@ impl<P: Plugin> Plugin for Base<P> {
     }
 
     async fn undo(&self, ctx: &mut Context, packet: &channel1::UndoClient) -> Flow {
+        if spectator_edit(ctx) {
+            return Flow::Continue;
+        }
         if ctx.server().game.read().mode != GameMode::CoopEdit {
             return Flow::Continue;
         }
@@ -1132,6 +1154,9 @@ impl<P: Plugin> Plugin for Base<P> {
     }
 
     async fn redo(&self, ctx: &mut Context, packet: &channel1::RedoClient) -> Flow {
+        if spectator_edit(ctx) {
+            return Flow::Continue;
+        }
         if ctx.server().game.read().mode != GameMode::CoopEdit {
             return Flow::Continue;
         }
@@ -1149,6 +1174,9 @@ impl<P: Plugin> Plugin for Base<P> {
     }
 
     async fn copy(&self, ctx: &mut Context, packet: &channel1::CopyClient) -> Flow {
+        if spectator_edit(ctx) {
+            return Flow::Continue;
+        }
         if ctx.server().game.read().mode != GameMode::CoopEdit {
             return Flow::Continue;
         }
@@ -1163,7 +1191,7 @@ impl<P: Plugin> Plugin for Base<P> {
 
     async fn paste(&self, ctx: &mut Context, packet: &channel1::PasteClient) -> Flow {
         let sel = packet.sel.clone();
-        relay_coop(ctx.server(), ctx.id(), &channel1::PasteServer { sel });
+        relay_coop(ctx, &channel1::PasteServer { sel });
         Flow::Continue
     }
 

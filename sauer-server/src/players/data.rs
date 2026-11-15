@@ -22,6 +22,9 @@ pub struct PlayerData {
     /// Remaining quad damage milliseconds. Decremented each server tick.
     pub quad_millis: i32,
     pub privilege: Privilege,
+    /// The least privilege this player's own client is shown, whatever they
+    /// really have (see `Server::set_shown_privilege`). Others see the real one.
+    pub shown_privilege: Privilege,
 }
 
 impl PlayerData {
@@ -46,6 +49,7 @@ impl PlayerData {
             clipboard: None,
             quad_millis: 0,
             privilege: Privilege::None,
+            shown_privilege: Privilege::None,
         }
     }
 }

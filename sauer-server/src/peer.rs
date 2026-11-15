@@ -3,7 +3,7 @@
 use lenet::SendFlags;
 use lenet_tokio::ConnectionSender;
 use sauer_proto::{
-    PacketSequence, Writer,
+    MessageSet, PacketSequence, Writer,
     route::{Channel, S2C},
 };
 use std::net::SocketAddr;
@@ -14,6 +14,8 @@ pub struct Peer {
     /// Set by `Server::welcome`. Like the engine's `ci->connected`, only
     /// joined clients get broadcasts.
     joined: AtomicBool,
+    /// Messages this client doesn't get (see `Server::set_send_filter`).
+    skip: parking_lot::Mutex<MessageSet>,
 }
 
 impl Peer {
@@ -21,7 +23,12 @@ impl Peer {
         Self {
             raw: peer,
             joined: AtomicBool::new(false),
+            skip: parking_lot::Mutex::new(MessageSet::EMPTY),
         }
+    }
+
+    pub(crate) fn set_skip(&self, skip: MessageSet) {
+        *self.skip.lock() = skip;
     }
 
     pub fn joined(&self) -> bool {
@@ -33,9 +40,13 @@ impl Peer {
     }
 
     pub fn try_send<C: Channel>(&self, pkt: impl PacketSequence<S2C<C>>) {
-        let mut writer = Writer::<S2C<C>>::new();
+        let mut writer = Writer::<S2C<C>>::new().skipping(*self.skip.lock());
         pkt.push_to(&mut writer);
         let (bytes, mode) = writer.consume();
+        // Everything in it was skipped.
+        if bytes.is_empty() {
+            return;
+        }
         if let Err(e) = self.raw.try_send(C::ID, convert_mode(mode), bytes) {
             // Only fails once the connection is closed (peer leaving).
             tracing::debug!("dropped channel {} packet to closed peer: {e}", C::ID);
