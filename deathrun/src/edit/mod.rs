@@ -1,8 +1,9 @@
 mod indicators;
 mod upload;
+mod vote;
 
 use crate::aim::Aim;
-use crate::map_state::{DeathrunState, get_server_state, is_waiting_for_map, with_map_state_mut};
+use crate::map_state::{DeathrunState, from_spectator, get_server_state, with_map_state_mut};
 use crate::trap::frame;
 use crate::trap::{commands::Command, guard};
 use crate::ui;
@@ -14,15 +15,15 @@ use sauer_core::Aabb;
 use sauer_kit::coop_edit;
 use sauer_map::Map;
 use sauer_proto::{
-    Client, channel0,
-    channel1::{self, EditMode},
-    data::{Direction, GameMode, MasterMode, PlayerState, Privilege},
+    channel0, channel1,
+    data::{Direction, GameMode, MasterMode, Privilege},
 };
 use sauer_server::{
     Flow, Server, Status,
     plugin::{Context, Plugin},
 };
 use tracing::info;
+use vote::MapVotes;
 
 /// Where a joining player is in the map load sequence. The info wall is held
 /// back until the map is loaded so the client's own map output doesn't bury it.
@@ -72,6 +73,7 @@ impl Plugin for DeathrunEdit {
         self.last_particle_update.remove(&id);
         self.highlights.forget(id);
         self.pending_welcome.remove(&id);
+        MapVotes::get(ctx.server()).forget(id);
         crate::trap::placement::forget_seethrough(ctx.server(), id);
         crate::trap::place::cancel_for(ctx.server(), id, "the player left");
 
@@ -92,6 +94,7 @@ impl Plugin for DeathrunEdit {
             ..Default::default()
         };
         server.extra.insert(RwLock::new(state));
+        server.extra.insert(MapVotes::default());
         server
             .extra
             .insert(crate::trap::placement::SeeThrough::default());
@@ -201,6 +204,14 @@ impl Plugin for DeathrunEdit {
             ui::send_warn(server, id, "Cannot use trap commands while spectating.");
             return Flow::Continue;
         }
+        // These run over several steps, and a voter's map may replace
+        // everything any moment.
+        let multi_step = matches!(cmd, Command::New | Command::Move | Command::Edit);
+        if multi_step && MapVotes::get(server).any() {
+            let msg = format!("Cannot use {} while a map vote is pending.", cmd.name());
+            ui::send_warn(server, id, &msg);
+            return Flow::Continue;
+        }
         let Some(dir) = self.player_dirs.get(&id).map(|d| *d) else {
             return Flow::Continue;
         };
@@ -244,6 +255,10 @@ impl Plugin for DeathrunEdit {
     async fn map_crc(&self, ctx: &mut Context, _packet: &channel1::MapCrc) -> Flow {
         let id = ctx.id();
         let server = ctx.server();
+        // A voter loaded their own map, which none of the below is about.
+        if MapVotes::get(server).has(id) {
+            return Flow::Continue;
+        }
         // A freshly loaded map has every button solid again, and no placement preview.
         crate::trap::placement::mark_seethrough_stale_for(server, id);
         crate::trap::place::reshow_for(server, id);
@@ -252,7 +267,7 @@ impl Plugin for DeathrunEdit {
             server.master_mode(),
             MasterMode::Locked | MasterMode::Private
         ) && server.get_privilege(id) < Privilege::Master;
-        if !is_waiting_for_map(server) && !locked {
+        if !locked {
             let is_spectator = server
                 .players
                 .with(id, |p| p.status == Status::Spectator)
@@ -279,34 +294,6 @@ impl Plugin for DeathrunEdit {
         Flow::Continue
     }
 
-    async fn edit_mode(&self, ctx: &mut Context, _packet: &channel1::EditMode) -> Flow {
-        let id = ctx.id();
-        let cn = ctx.server().get_cn(id).unwrap_or(sauer_proto::data::Cn(0));
-        if is_waiting_for_map(ctx.server()) {
-            ctx.server().send(
-                id,
-                &Client {
-                    client_num: cn,
-                    packet: EditMode { is_editing: false },
-                },
-            );
-            ui::send_warn(
-                ctx.server(),
-                id,
-                "Waiting for map upload. Use /sendmap to proceed.",
-            );
-            return Flow::Cancel;
-        }
-        Flow::Continue
-    }
-
-    async fn on_spawn(&self, ctx: &mut Context, _state: &mut PlayerState) -> Flow {
-        if is_waiting_for_map(ctx.server()) {
-            return Flow::Cancel;
-        }
-        Flow::Continue
-    }
-
     async fn map(&self, ctx: &mut Context, data: &Bytes) -> Flow {
         upload::receive(ctx.server(), ctx.id(), data)
     }
@@ -321,16 +308,18 @@ impl Plugin for DeathrunEdit {
             server.set_master_mode(MasterMode::Locked);
         }
 
-        if is_waiting_for_map(server) {
-            server.set_spectator(id, true);
-        }
-
         // The map and the info wall go out from map_crc once the client has loaded.
         self.pending_welcome.insert(id, WelcomeStep::InitialLoad);
     }
 
     async fn get_map(&self, ctx: &mut Context, _packet: &channel1::GetMap) -> Flow {
         let id = ctx.id();
+        // Asking for the server's map ends a vote, which also sends it.
+        let votes = MapVotes::get(ctx.server());
+        if votes.has(id) {
+            votes.cancel(ctx.server(), id, "asked for the server's map");
+            return Flow::Cancel;
+        }
         crate::map_sync::send_map_file(ctx.server(), id);
         info!("sent map state to id {id} on N_GETMAP");
         Flow::Cancel
@@ -338,13 +327,15 @@ impl Plugin for DeathrunEdit {
 
     async fn spectator(&self, ctx: &mut Context, packet: &channel1::SpectatorClient) -> Flow {
         let id = ctx.id();
-        if !packet.val && is_waiting_for_map(ctx.server()) {
-            ui::send_warn(
-                ctx.server(),
-                id,
-                "Waiting for map upload. Use /sendmap to proceed.",
-            );
-            return Flow::Cancel;
+        let server = ctx.server();
+        let Some(target) = server.get_id(packet.spectator_cn) else {
+            return Flow::Continue;
+        };
+        // Leaving spectator ends a vote, even where the server keeps them
+        // spectating; masters can end anyone's this way.
+        let allowed = target == id || server.get_privilege(id) >= Privilege::Master;
+        if !packet.val && allowed {
+            MapVotes::get(server).cancel(server, target, "left spectator");
         }
         Flow::Continue
     }
@@ -420,7 +411,7 @@ impl Plugin for DeathrunEdit {
         let id = ctx.id();
         let server = ctx.server().clone();
 
-        if server.game.read().mode != GameMode::CoopEdit {
+        if server.game.read().mode != GameMode::CoopEdit || from_spectator(ctx) {
             return Flow::Continue;
         }
 
@@ -469,6 +460,9 @@ impl Plugin for DeathrunEdit {
     }
 
     async fn new_map(&self, ctx: &mut Context, packet: &channel1::NewMap) -> Flow {
+        if from_spectator(ctx) {
+            return Flow::Continue;
+        }
         let id = ctx.id();
         let server = ctx.server();
 

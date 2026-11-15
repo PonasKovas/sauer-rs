@@ -91,31 +91,63 @@ pub fn broadcast_round_over(server: &Server, winner: &str, top_times: &[(String,
     broadcast_banner(server, &lines);
 }
 
-pub fn broadcast_map_changed(server: &Server, player_name: &str, map_name: &str) {
-    broadcast_banner(
+/// Everyone else keeps editing; this only says a new map may be coming.
+pub fn broadcast_map_vote(server: &Server, player_name: &str, map_name: &str) {
+    broadcast(
         server,
+        b().color(THEME.hi)
+            .push_str(player_name)
+            .color(THEME.body)
+            .push_str(" selected map ")
+            .color(THEME.hi)
+            .push_str(map_name)
+            .color(THEME.body)
+            .push_str(" and may upload it soon.")
+            .build(),
+    );
+}
+
+pub fn send_map_vote_started(server: &Server, id: u64, map_name: &str, secs: u64) {
+    send_banner(
+        server,
+        id,
         &[
-            header("MAP CHANGED"),
-            b().color(THEME.hi)
-                .push_str(player_name)
-                .color(THEME.body)
-                .push_str(" selected map ")
+            header("MAP VOTE"),
+            b().color(THEME.body)
+                .push_str("  You loaded ")
                 .color(THEME.hi)
                 .push_str(map_name)
-                .build(),
-            body("  Everyone is spectating until the map is uploaded."),
-            b().color(THEME.body)
-                .push_str("  ")
-                .color(THEME.hi)
-                .push_str(player_name)
                 .color(THEME.body)
-                .push_str(": type ")
-                .color(THEME.hi)
-                .push_str("/sendmap")
-                .color(THEME.body)
-                .push_str(" to upload and let everyone edit.")
+                .push_str(". Only you see it until you upload it.")
                 .build(),
+            tip(
+                "/sendmap",
+                &format!("upload it for everyone (within {secs}s)"),
+            ),
+            tip("/spectator 0", "cancel and go back to the server's map"),
         ],
+    );
+}
+
+pub fn send_map_vote_countdown(server: &Server, id: u64, secs: u64) {
+    send(
+        server,
+        id,
+        b().color(THEME.warn)
+            .push_str(&format!("{secs}s "))
+            .color(THEME.body)
+            .push_str("left to ")
+            .color(THEME.hi)
+            .push_str("/sendmap")
+            .build(),
+    );
+}
+
+pub fn send_map_vote_cancelled(server: &Server, id: u64, why: &str) {
+    send_warn(
+        server,
+        id,
+        &format!("Map vote cancelled: {why}. Loading the server's map."),
     );
 }
 

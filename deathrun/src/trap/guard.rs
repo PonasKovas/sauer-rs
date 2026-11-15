@@ -6,7 +6,7 @@ use super::ents::{self, EntChange};
 use super::frame::outline;
 use super::persist;
 use crate::aim::Aim;
-use crate::map_state::{DeathrunState, get_server_state};
+use crate::map_state::{DeathrunState, from_spectator, get_server_state};
 use cube_string::IntoCubeStringLossy;
 use sauer_kit::virt_ents::FakeEnt;
 use sauer_map::Map;
@@ -43,6 +43,9 @@ fn blocked(state: &DeathrunState, bounds: Aabb) -> Option<&'static str> {
 /// For edits the server doesn't apply: undoes one that touches a
 /// protected area or the placement preview.
 pub fn refuse_if_blocked(ctx: &Context, bounds: Aabb) {
+    if from_spectator(ctx) {
+        return;
+    }
     let why = blocked(&get_server_state(ctx.server()).read(), bounds);
     if let Some(why) = why {
         reject(ctx, bounds, why);
@@ -53,6 +56,9 @@ pub fn refuse_if_blocked(ctx: &Context, bounds: Aabb) {
 /// protected area, and reverts it if it pushes the trap being edited over
 /// the budget.
 pub fn geometry_edit(ctx: &Context, bounds: Aabb, mut apply: impl FnMut(&mut Map)) {
+    if from_spectator(ctx) {
+        return;
+    }
     let mut state = get_server_state(ctx.server()).write();
     if let Some(why) = blocked(&state, bounds) {
         drop(state);
@@ -100,6 +106,9 @@ fn base_entities(state: &DeathrunState) -> &[ogz_rs::data::Entity] {
 /// and unlinks traps from base-state entities that were changed or deleted.
 /// `boxes` are where the edited entities end up.
 pub fn entity_edit(ctx: &Context, ids: &[usize], boxes: &[Aabb], mut apply: impl FnMut(&mut Map)) {
+    if from_spectator(ctx) {
+        return;
+    }
     let server = ctx.server();
     let mut state = get_server_state(server).write();
 

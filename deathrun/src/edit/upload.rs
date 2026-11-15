@@ -1,5 +1,6 @@
 //! Getting a new map in: a vote names it, a player uploads it with /sendmap.
 
+use super::vote::MapVotes;
 use crate::map_state::{DeathrunState, get_server_state, update_server_items};
 use crate::trap::persist;
 use crate::ui;
@@ -7,7 +8,7 @@ use bytes::Bytes;
 use cube_string::IntoCubeStringLossy;
 use sauer_map::Map;
 use sauer_proto::{channel1, channel2, data::GameMode};
-use sauer_server::{Flow, Server, Status};
+use sauer_server::{Flow, Server};
 use std::sync::Arc;
 use tracing::{info, warn};
 
@@ -27,15 +28,16 @@ pub(super) fn receive(server: &Arc<Server>, id: u64, data: &Bytes) -> Flow {
         ui::send_warn(server, id, &format!("Cannot upload a map while {why}."));
         return Flow::Cancel;
     }
-    let is_spectator = server
-        .players
-        .with(id, |p| p.status == Status::Spectator)
-        .unwrap_or(false);
-    let is_master = server.get_privilege(id) >= sauer_proto::data::Privilege::Master;
-    if is_spectator && !is_master {
-        ui::send_warn(server, id, "You must be unspectated to upload a map.");
+    if !super::vote::may_upload(server, id) {
+        ui::send_warn(
+            server,
+            id,
+            "Only a master can upload a map, unless the server is open.",
+        );
         return Flow::Cancel;
     }
+    // The map is here; the voter no longer has to hurry.
+    MapVotes::get(server).stop_timer(id);
 
     server.broadcast(&channel1::ServMsg {
         text: format!(
@@ -52,8 +54,14 @@ pub(super) fn receive(server: &Arc<Server>, id: u64, data: &Bytes) -> Flow {
         let size = data.len();
         match tokio::task::spawn_blocking(move || parse(&data)).await {
             Ok(Ok(parsed)) => install(&server, id, parsed, size),
-            Ok(Err(e)) => warn!("id {id} sent an invalid map: {e}"),
-            Err(e) => warn!("parsing the map from id {id} panicked: {e}"),
+            Ok(Err(e)) => {
+                warn!("id {id} sent an invalid map: {e}");
+                MapVotes::get(&server).cancel(&server, id, "the map could not be read");
+            }
+            Err(e) => {
+                warn!("parsing the map from id {id} panicked: {e}");
+                MapVotes::get(&server).cancel(&server, id, "the map could not be read");
+            }
         }
     });
     Flow::Cancel
@@ -104,7 +112,7 @@ fn parse(data: &[u8]) -> Result<Parsed, String> {
 }
 
 /// Makes the parsed map the server's and sends it to everyone.
-fn install(server: &Server, id: u64, parsed: Parsed, size: usize) {
+fn install(server: &Arc<Server>, id: u64, parsed: Parsed, size: usize) {
     let Parsed {
         state,
         warnings,
@@ -112,26 +120,24 @@ fn install(server: &Server, id: u64, parsed: Parsed, size: usize) {
     } = parsed;
     let traps = state.traps.len();
     let world_size = state.map.size;
-    let name = {
+    {
         let mut s = get_server_state(server).write();
         // Someone started editing or placing while the map was parsed.
         if let Some(why) = s.mode.busy_reason() {
             drop(s);
             let msg = format!("Map upload dropped: {why}. Send it again later.");
             ui::send_warn(server, id, &msg);
+            // A voter gets their time back to send it again.
+            MapVotes::get(server).start_timer(server, id);
             return;
         }
-        {
-            let map = &state.map;
-            update_server_items(map, server);
-        }
-        let name = s
-            .awaiting_upload
-            .take()
-            .unwrap_or_else(|| "untitled".lossy_cubestring());
+        update_server_items(&state.map, server);
         *s = state;
-        name
-    };
+    }
+    // Everyone gets this map below, voters too.
+    let name = MapVotes::get(server)
+        .end_all(server, id)
+        .unwrap_or_else(|| "untitled".lossy_cubestring());
     info!("id {id} uploaded a map (world_size={world_size}); state loaded");
     {
         let mut game = server.game.write();
@@ -155,32 +161,25 @@ fn install(server: &Server, id: u64, parsed: Parsed, size: usize) {
     ui::send(server, id, ui::body("Map successfully uploaded!"));
 }
 
-/// A map vote names the next map: everyone spectates until someone uploads it.
-pub(super) fn vote(server: &Server, id: u64, packet: &channel1::MapVote) -> Flow {
+/// A map vote: the voter loads the map on their own, then uploads it.
+pub(super) fn vote(server: &Arc<Server>, id: u64, packet: &channel1::MapVote) -> Flow {
+    if packet.mode != GameMode::CoopEdit {
+        return Flow::Cancel;
+    }
     let busy = get_server_state(server).read().mode.busy_reason();
     if let Some(why) = busy {
         ui::send_warn(server, id, &format!("Cannot vote for a map while {why}."));
         return Flow::Cancel;
     }
-    if packet.mode != GameMode::CoopEdit {
+    let votes = MapVotes::get(server);
+    if !votes.may_vote(server, id) {
+        ui::send_warn(
+            server,
+            id,
+            "Only a master, or someone who could claim master, can pick a map.",
+        );
         return Flow::Cancel;
     }
-    {
-        let mut state = get_server_state(server).write();
-        state.awaiting_upload = Some(packet.map_name.clone());
-    }
-    for client_id in server.joined_ids() {
-        server.set_spectator(client_id, true);
-    }
-    server.send(
-        id,
-        &channel1::MapChange {
-            map_name: packet.map_name.clone(),
-            mode: packet.mode,
-            has_items: false,
-        },
-    );
-    let map = packet.map_name.strip_colors().to_utf8();
-    ui::broadcast_map_changed(server, &ui::player_name(server, id), &map);
+    votes.start(server, id, packet.map_name.clone());
     Flow::Cancel
 }

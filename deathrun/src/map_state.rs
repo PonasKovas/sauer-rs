@@ -22,8 +22,6 @@ pub struct ActiveLayer {
 
 pub struct DeathrunState {
     pub map: sauer_map::Map,
-    /// After a map vote: the voted map's name, until someone uploads it.
-    pub awaiting_upload: Option<cube_string::CubeString>,
     pub traps: Vec<Trap>,
     pub mode: crate::trap::TrapMode,
     /// Set while traps are firing.
@@ -92,7 +90,6 @@ impl Default for DeathrunState {
     fn default() -> Self {
         Self {
             map: sauer_map::Map::default_empty(),
-            awaiting_upload: None,
             traps: Vec::new(),
             mode: Default::default(),
             active: None,
@@ -108,14 +105,22 @@ pub(crate) fn get_server_state(server: &Server) -> &RwLock<DeathrunState> {
     server.extra.get().expect("DeathrunState not initialised")
 }
 
-pub(crate) fn is_waiting_for_map(server: &Server) -> bool {
-    get_server_state(server).read().awaiting_upload.is_some()
+/// Spectators' map edits are dropped, as base doesn't relay them either.
+/// Only a modded client sends them, since spectators can't enter edit mode.
+pub(crate) fn from_spectator(ctx: &Context) -> bool {
+    ctx.server()
+        .players
+        .with(ctx.id(), |p| p.status == sauer_server::Status::Spectator)
+        .unwrap_or(true)
 }
 
 pub(crate) fn with_map_state_mut<F>(ctx: &Context, mut f: F)
 where
     F: FnMut(&mut sauer_map::Map),
 {
+    if from_spectator(ctx) {
+        return;
+    }
     let mut state = get_server_state(ctx.server()).write();
     if let Some(base) = state.base_map_mut() {
         f(base);
