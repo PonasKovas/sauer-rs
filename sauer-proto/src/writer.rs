@@ -13,7 +13,36 @@ pub struct Writer<R> {
     wrapper: Vec<u8>,
     current_wrapper_client: Option<crate::data::Cn>,
     is_reliable: bool,
+    skip: MessageSet,
     _phantom: PhantomData<R>,
+}
+
+/// A set of message types, by id (see [`msg`](crate::msg)).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct MessageSet(u128);
+
+impl MessageSet {
+    pub const EMPTY: Self = Self(0);
+
+    /// Panics (at compile time in a `const`) on an id that isn't a message.
+    pub const fn of(ids: &[i32]) -> Self {
+        let mut bits = 0;
+        let mut i = 0;
+        while i < ids.len() {
+            assert!(ids[i] >= 0 && ids[i] < 128, "not a message id");
+            bits |= 1 << ids[i];
+            i += 1;
+        }
+        Self(bits)
+    }
+
+    pub const fn contains(self, id: i32) -> bool {
+        id >= 0 && id < 128 && self.0 & (1 << id) != 0
+    }
+
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -30,8 +59,15 @@ impl<R> Writer<R> {
             current_wrapper_client: None,
             // Set by the first reliable message; N_POS alone goes out unreliable.
             is_reliable: false,
+            skip: MessageSet::EMPTY,
             _phantom: PhantomData,
         }
+    }
+
+    /// Drops the messages in `skip` instead of writing them.
+    pub fn skipping(mut self, skip: MessageSet) -> Self {
+        self.skip = skip;
+        self
     }
 
     fn flush_wrapper(&mut self) {
@@ -54,6 +90,9 @@ impl<R> Writer<R> {
     /// so you can push individual packet structs directly — no need to wrap
     /// them in the channel enum first.
     pub fn push<T: Encode<R>>(&mut self, msg: &T) {
+        if self.skip.contains(msg.msg_id()) {
+            return;
+        }
         // If ANY message pushed to this writer is reliable, the whole packet becomes reliable
         if msg.is_reliable() {
             self.is_reliable = true;

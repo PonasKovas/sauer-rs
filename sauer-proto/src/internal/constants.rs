@@ -6,7 +6,11 @@ pub const DNF: u32 = 100;
 /// Declares every message id once, plus `msg_id_to_name` for logs and errors.
 macro_rules! msg_ids {
     ($($name:ident = $val:literal,)*) => {
-        $(pub const $name: i32 = $val;)*
+        /// Engine message ids, as they go on the wire.
+        pub mod msg {
+            $(pub const $name: i32 = $val;)*
+        }
+        pub use msg::*;
 
         /// The engine name of a message id, or `"<unknown>"`.
         pub(crate) fn msg_id_to_name(id: i32) -> &'static str {

@@ -202,13 +202,16 @@ macro_rules! make_packet_enum {
     // Implementing Encode and Decode for the struct
     ////////////////////////////////////////////////////////////////////
     // 1. Unwrapped Base Struct
-    (@impl_encode_decode $variant:ident, $ROUTE:path, $( [RELIABLE $reliable:expr] )? ) => {
+    (@impl_encode_decode $variant:ident, $ROUTE:path, $TAG:path, $( [RELIABLE $reliable:expr] )? ) => {
         impl crate::Encode<$ROUTE> for $variant {
             fn encode(&self, out: &mut Vec<u8>) {
                 crate::internal::SauerWrite::sauer_write(self, out);
             }
             fn is_reliable(&self) -> bool {
                 make_packet_enum!(@is_reliable $($reliable)? )
+            }
+            fn msg_id(&self) -> i32 {
+                $TAG
             }
         }
         impl crate::Decode<$ROUTE> for $variant {
@@ -225,7 +228,7 @@ macro_rules! make_packet_enum {
     };
 
     // 2. N_CLIENT wrapped Base Struct
-    (@impl_encode_decode $variant:ident, $ROUTE:path, [ N_CLIENT $client_wrapper:ident ] $( [RELIABLE $reliable:expr] )? ) => {
+    (@impl_encode_decode $variant:ident, $ROUTE:path, $TAG:path, [ N_CLIENT $client_wrapper:ident ] $( [RELIABLE $reliable:expr] )? ) => {
         impl crate::Encode<$ROUTE> for $client_wrapper<$variant> {
             fn encode(&self, out: &mut Vec<u8>) {
                 // Call the private trait, ensuring $variant doesn't need to impl Encode
@@ -236,6 +239,9 @@ macro_rules! make_packet_enum {
             }
             fn is_reliable(&self) -> bool {
                 make_packet_enum!(@is_reliable $($reliable)? )
+            }
+            fn msg_id(&self) -> i32 {
+                $TAG
             }
         }
         impl crate::Decode<$ROUTE> for $client_wrapper<$variant> {
@@ -262,7 +268,7 @@ macro_rules! make_packet_enum {
     };
 
     // 3. N_CLIENT Wrapped Duplicate Struct (e.g. NewMap)
-    (@impl_encode_decode $variant:ident, $ROUTE:path, [ N_CLIENT $client_wrapper:ident ]  [ DUPLICATE $DUPLICATE_STRUCT:ident ] $( [RELIABLE $reliable:expr] )? ) => {
+    (@impl_encode_decode $variant:ident, $ROUTE:path, $TAG:path, [ N_CLIENT $client_wrapper:ident ]  [ DUPLICATE $DUPLICATE_STRUCT:ident ] $( [RELIABLE $reliable:expr] )? ) => {
         impl crate::Encode<$ROUTE> for $client_wrapper<$DUPLICATE_STRUCT> {
             fn encode(&self, out: &mut Vec<u8>) {
                 crate::internal::SauerWrite::sauer_write(&self.packet, out);
@@ -272,6 +278,9 @@ macro_rules! make_packet_enum {
             }
             fn is_reliable(&self) -> bool {
                 make_packet_enum!(@is_reliable $($reliable)? )
+            }
+            fn msg_id(&self) -> i32 {
+                $TAG
             }
         }
         impl crate::Decode<$ROUTE> for $client_wrapper<$DUPLICATE_STRUCT> {
@@ -297,13 +306,16 @@ macro_rules! make_packet_enum {
     };
 
     // 4. Unwrapped Base struct with UPDATE_SESSION
-    (@impl_encode_decode $variant:ident, $ROUTE:path, [UPDATE_SESSION $update_closure:expr] $( [RELIABLE $reliable:expr] )? ) => {
+    (@impl_encode_decode $variant:ident, $ROUTE:path, $TAG:path, [UPDATE_SESSION $update_closure:expr] $( [RELIABLE $reliable:expr] )? ) => {
         impl crate::Encode<$ROUTE> for $variant {
             fn encode(&self, out: &mut Vec<u8>) {
                 crate::internal::SauerWrite::sauer_write(self, out);
             }
             fn is_reliable(&self) -> bool {
                 make_packet_enum!(@is_reliable $($reliable)? )
+            }
+            fn msg_id(&self) -> i32 {
+                $TAG
             }
         }
         impl crate::Decode<$ROUTE> for $variant {
@@ -366,7 +378,7 @@ macro_rules! make_packet_enum {
                 }
             }
 
-            make_packet_enum!(@impl_encode_decode $variant, $ROUTE,
+            make_packet_enum!(@impl_encode_decode $variant, $ROUTE, $TAG,
                                 $( [N_CLIENT $client_wrapper] $([DUPLICATE $DUPLICATE_STRUCT])? )?
                                 $( [UPDATE_SESSION $update_closure] )? $( [RELIABLE $reliable] )?
                              );
@@ -393,6 +405,14 @@ macro_rules! make_packet_enum {
                 match self {
                     $(
                         Self::$variant(v) => crate::Encode::<$ROUTE>::is_reliable(v),
+                    )+
+                }
+            }
+
+            fn msg_id(&self) -> i32 {
+                match self {
+                    $(
+                        Self::$variant(v) => crate::Encode::<$ROUTE>::msg_id(v),
                     )+
                 }
             }

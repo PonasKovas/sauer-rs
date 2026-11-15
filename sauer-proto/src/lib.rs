@@ -64,7 +64,8 @@ pub use messages::{
 };
 pub use reader::Reader;
 pub use session::Session;
-pub use writer::{PacketDescriptor, PacketSequence, SendMode, Writer};
+pub use internal::constants::msg;
+pub use writer::{MessageSet, PacketDescriptor, PacketSequence, SendMode, Writer};
 
 pub use cube_string;
 
@@ -97,6 +98,10 @@ pub trait Encode<R> {
 
     #[doc(hidden)]
     fn is_reliable(&self) -> bool;
+
+    /// The message id (`N_*`, see [`msg`]) this packet goes out as.
+    #[doc(hidden)]
+    fn msg_id(&self) -> i32;
 }
 
 /// Deserialize a packet from wire-format bytes for route `R`.
