@@ -2,6 +2,10 @@
 //!
 //! This is separate from the rest of the protocol and operates simply by sending messages to the UDP socket which is usually
 //! on port `NORMAL_PORT+1`.
+//!
+//! Every reply starts with the request it answers, byte for byte. A server
+//! should answer with [`ServerQueryResponse::to_reply`] so that echo is exact;
+//! [`ServerQueryResponse::to_bytes`] rebuilds it from the response's fields.
 
 use crate::{
     ParseError,
@@ -13,6 +17,9 @@ use cube_string::CubeString;
 
 pub mod constants;
 
+/// The engine ignores longer requests (`MAXPINGDATA`).
+pub const MAX_REQUEST_LEN: usize = 32;
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum ServerQueryRequest {
     ServerInfo { ping_id: i32 },
@@ -21,6 +28,9 @@ pub enum ServerQueryRequest {
 
 impl ServerQueryRequest {
     pub fn parse(buf: &[u8]) -> Result<Self, ParseError> {
+        if buf.len() > MAX_REQUEST_LEN {
+            return Err(ParseError::ServerQueryTooLong(buf.len()));
+        }
         let mut r = buf;
         if r.is_empty() {
             return Err(ParseError::UnexpectedEof { expected: 1 });
@@ -31,6 +41,18 @@ impl ServerQueryRequest {
         } else {
             Ok(Self::ServerInfo { ping_id })
         }
+    }
+
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut w = Vec::new();
+        match self {
+            Self::ServerInfo { ping_id } => ping_id.sauer_write(&mut w),
+            Self::ExtInfo(ext_req) => {
+                0i32.sauer_write(&mut w);
+                ext_req.write_to(&mut w);
+            }
+        }
+        w
     }
 }
 
@@ -53,11 +75,28 @@ pub enum ServerQueryResponse {
 }
 
 impl ServerQueryResponse {
+    /// The request this answers, as a standard client sends it.
+    pub fn request(&self) -> ServerQueryRequest {
+        match self {
+            Self::ServerInfo { ping_id, .. } => {
+                ServerQueryRequest::ServerInfo { ping_id: *ping_id }
+            }
+            Self::ExtInfo(ext_resp) => ServerQueryRequest::ExtInfo(ext_resp.request()),
+        }
+    }
+
+    /// The reply with the echo rebuilt from [`Self::request`].
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut w = Vec::new();
+        self.to_reply(&self.request().to_bytes())
+    }
+
+    /// The reply to the raw `request` bytes, which go back untouched like the
+    /// engine does.
+    pub fn to_reply(&self, request: &[u8]) -> Vec<u8> {
+        let mut w = request.to_vec();
         match self {
             Self::ServerInfo {
-                ping_id,
+                ping_id: _,
                 num_clients,
                 protocol_version,
                 game_mode,
@@ -69,7 +108,6 @@ impl ServerQueryResponse {
                 map_name,
                 server_desc,
             } => {
-                ping_id.sauer_write(&mut w);
                 num_clients.sauer_write(&mut w);
 
                 let attrs = if *is_paused || *game_speed != 100 {
@@ -93,12 +131,43 @@ impl ServerQueryResponse {
                 map_name.sauer_write(&mut w);
                 server_desc.sauer_write(&mut w);
             }
-            Self::ExtInfo(ext_resp) => {
-                0i32.sauer_write(&mut w);
-                ext_resp.write_to(&mut w);
-            }
+            Self::ExtInfo(ext_resp) => ext_resp.write_to(&mut w),
         }
         w
+    }
+
+    /// Parses a reply. A first int of 0 means ExtInfo, so a server info ping
+    /// should use a nonzero `ping_id`.
+    pub fn from_bytes(buf: &[u8]) -> Result<Self, ParseError> {
+        let mut r = buf;
+        let ping_id = i32::sauer_read(&mut r)?;
+        if ping_id == 0 {
+            return Ok(Self::ExtInfo(ExtInfoResponse::from_bytes(buf)?));
+        }
+
+        let num_clients = i32::sauer_read(&mut r)?;
+        // Like the engine's server browser: any number of attributes. The
+        // first five are always there, pause and speed only when one is set.
+        let num_attrs = i32::sauer_read(&mut r)?;
+        if num_attrs < 5 {
+            return Err(ParseError::InvalidServerInfo(num_attrs));
+        }
+        let attrs = (0..num_attrs)
+            .map(|_| i32::sauer_read(&mut r))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Self::ServerInfo {
+            ping_id,
+            num_clients,
+            protocol_version: attrs[0],
+            game_mode: attrs[1],
+            remaining_time: attrs[2],
+            max_clients: attrs[3],
+            master_mode: attrs[4],
+            is_paused: attrs.get(5).is_some_and(|&p| p != 0),
+            game_speed: attrs.get(6).copied().unwrap_or(100),
+            map_name: CubeString::sauer_read(&mut r)?,
+            server_desc: CubeString::sauer_read(&mut r)?,
+        })
     }
 }
 
@@ -111,6 +180,9 @@ pub enum ExtInfoRequest {
     PlayerStats { client_number: Option<i32> },
     /// Requests the team scores
     TeamScore,
+    /// A command the server doesn't know. The engine answers it with
+    /// [`ExtInfoResponse::UnknownCommand`].
+    Unknown { command: i32 },
 }
 
 impl ExtInfoRequest {
@@ -126,8 +198,20 @@ impl ExtInfoRequest {
                 }
             }
             EXT_TEAMSCORE => Self::TeamScore,
-            other => return Err(ParseError::InvalidExtInfoType(other)),
+            command => Self::Unknown { command },
         })
+    }
+
+    pub(crate) fn write_to(&self, w: &mut Vec<u8>) {
+        match self {
+            Self::Uptime => EXT_UPTIME.sauer_write(w),
+            Self::PlayerStats { client_number } => {
+                EXT_PLAYERSTATS.sauer_write(w);
+                client_number.unwrap_or(-1).sauer_write(w);
+            }
+            Self::TeamScore => EXT_TEAMSCORE.sauer_write(w),
+            Self::Unknown { command } => command.sauer_write(w),
+        }
     }
 }
 
@@ -149,6 +233,10 @@ pub enum ExtInfoResponse {
         remaining_time: i32,
         /// `None` when the mode has no teams.
         scores: Option<Vec<ScoreData>>,
+    },
+    /// The answer to an [`ExtInfoRequest::Unknown`].
+    UnknownCommand {
+        command: i32,
     },
 }
 
@@ -201,60 +289,61 @@ fn read_ack(r: &mut &[u8]) -> Result<(), ParseError> {
 }
 
 impl ExtInfoResponse {
-    pub(crate) fn write_to(&self, w: &mut Vec<u8>) {
+    /// The request this answers, as a standard client sends it.
+    pub fn request(&self) -> ExtInfoRequest {
         match self {
-            Self::Uptime { seconds } => {
-                EXT_UPTIME.sauer_write(w);
-                EXT_ACK.sauer_write(w);
-                EXT_VERSION.sauer_write(w);
-                seconds.sauer_write(w);
-            }
+            Self::Uptime { .. } => ExtInfoRequest::Uptime,
+            Self::PlayerStats { client_number, .. } => ExtInfoRequest::PlayerStats {
+                client_number: *client_number,
+            },
+            Self::TeamScore { .. } => ExtInfoRequest::TeamScore,
+            Self::UnknownCommand { command } => ExtInfoRequest::Unknown { command: *command },
+        }
+    }
+
+    /// Everything after the echoed request.
+    pub(crate) fn write_to(&self, w: &mut Vec<u8>) {
+        EXT_ACK.sauer_write(w);
+        EXT_VERSION.sauer_write(w);
+        match self {
+            Self::Uptime { seconds } => seconds.sauer_write(w),
             Self::PlayerStats {
-                client_number,
+                client_number: _,
                 body,
-            } => {
-                EXT_PLAYERSTATS.sauer_write(w);
-                client_number.unwrap_or(-1).sauer_write(w);
-                EXT_ACK.sauer_write(w);
-                EXT_VERSION.sauer_write(w);
-                match body {
-                    PlayerStatsBody::Error => EXT_ERROR.sauer_write(w),
-                    PlayerStatsBody::Ids(ids) => {
-                        EXT_NO_ERROR.sauer_write(w);
-                        EXT_PLAYERSTATS_RESP_IDS.sauer_write(w);
-                        for id in ids {
-                            id.sauer_write(w);
-                        }
-                    }
-                    PlayerStatsBody::Stats(p) => {
-                        EXT_NO_ERROR.sauer_write(w);
-                        EXT_PLAYERSTATS_RESP_STATS.sauer_write(w);
-                        p.client_num.sauer_write(w);
-                        p.ping.sauer_write(w);
-                        p.name.sauer_write(w);
-                        p.team.sauer_write(w);
-                        p.frags.sauer_write(w);
-                        p.flags.sauer_write(w);
-                        p.deaths.sauer_write(w);
-                        p.teamkills.sauer_write(w);
-                        p.accuracy.sauer_write(w);
-                        p.health.sauer_write(w);
-                        p.armour.sauer_write(w);
-                        p.gunselect.sauer_write(w);
-                        p.privilege.sauer_write(w);
-                        p.state.sauer_write(w);
-                        w.extend_from_slice(&p.ip);
+            } => match body {
+                PlayerStatsBody::Error => EXT_ERROR.sauer_write(w),
+                PlayerStatsBody::Ids(ids) => {
+                    EXT_NO_ERROR.sauer_write(w);
+                    EXT_PLAYERSTATS_RESP_IDS.sauer_write(w);
+                    for id in ids {
+                        id.sauer_write(w);
                     }
                 }
-            }
+                PlayerStatsBody::Stats(p) => {
+                    EXT_NO_ERROR.sauer_write(w);
+                    EXT_PLAYERSTATS_RESP_STATS.sauer_write(w);
+                    p.client_num.sauer_write(w);
+                    p.ping.sauer_write(w);
+                    p.name.sauer_write(w);
+                    p.team.sauer_write(w);
+                    p.frags.sauer_write(w);
+                    p.flags.sauer_write(w);
+                    p.deaths.sauer_write(w);
+                    p.teamkills.sauer_write(w);
+                    p.accuracy.sauer_write(w);
+                    p.health.sauer_write(w);
+                    p.armour.sauer_write(w);
+                    p.gunselect.sauer_write(w);
+                    p.privilege.sauer_write(w);
+                    p.state.sauer_write(w);
+                    w.extend_from_slice(&p.ip);
+                }
+            },
             Self::TeamScore {
                 game_mode,
                 remaining_time,
                 scores,
             } => {
-                EXT_TEAMSCORE.sauer_write(w);
-                EXT_ACK.sauer_write(w);
-                EXT_VERSION.sauer_write(w);
                 if scores.is_some() {
                     EXT_NO_ERROR
                 } else {
@@ -277,6 +366,7 @@ impl ExtInfoResponse {
                     }
                 }
             }
+            Self::UnknownCommand { command: _ } => EXT_ERROR.sauer_write(w),
         }
     }
 
@@ -367,7 +457,13 @@ impl ExtInfoResponse {
                     scores,
                 }
             }
-            other => return Err(ParseError::InvalidExtInfoType(other)),
+            command => {
+                read_ack(r)?;
+                if i32::sauer_read(r)? != EXT_ERROR {
+                    return Err(ParseError::InvalidExtInfoType(command));
+                }
+                Self::UnknownCommand { command }
+            }
         })
     }
 }

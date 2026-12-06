@@ -176,6 +176,7 @@ pub(crate) async fn run<P: Plugin>(
                             let mut ctx = crate::plugin::ServerQueryContext {
                                 server: Arc::clone(&ext_server),
                                 addr,
+                                request: bytes::Bytes::copy_from_slice(data),
                             };
                             let _ = ext_plugin.server_query(&mut ctx, &req).await;
                         }

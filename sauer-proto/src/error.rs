@@ -46,6 +46,12 @@ pub enum ParseError {
     #[error("unknown extinfo message type {0}")]
     InvalidExtInfoType(i32),
 
+    #[error("server info reply has {0} attributes, needs at least 5")]
+    InvalidServerInfo(i32),
+
+    #[error("server query of {0} bytes is over the engine's limit")]
+    ServerQueryTooLong(usize),
+
     #[error("while parsing structure `{name}`: {source}")]
     InStruct {
         name: &'static str,

@@ -1575,7 +1575,7 @@ pub fn run(root: &Path, out_dir: &Path) {
                 (
                     "type",
                     "CubeString",
-                    "`\"ServerInfo\"`, `\"Uptime\"`, `\"PlayerStats\"` or `\"TeamScore\"`.",
+                    "`\"ServerInfo\"`, `\"Uptime\"`, `\"PlayerStats\"`, `\"TeamScore\"` or `\"Unknown\"`.",
                 ),
                 (
                     "ping_id",
@@ -1586,6 +1586,11 @@ pub fn run(root: &Path, out_dir: &Path) {
                     "client_number",
                     "Option<i32>",
                     "`PlayerStats` only: the player asked about, nil for all.",
+                ),
+                (
+                    "command",
+                    "Option<i32>",
+                    "`Unknown` only: the ExtInfo command the server doesn't know.",
                 ),
             ]),
         ),

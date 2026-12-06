@@ -272,17 +272,14 @@ impl<P: Plugin> Plugin for Base<P> {
                     map_name,
                     server_desc,
                 };
-                server.send_server_query(ctx.addr(), &resp);
+                ctx.reply(&resp);
             }
             ServerQueryRequest::ExtInfo(ext_req) => {
                 match ext_req {
                     ExtInfoRequest::Uptime => {
-                        server.send_server_query(
-                            ctx.addr(),
-                            &ServerQueryResponse::ExtInfo(ExtInfoResponse::Uptime {
-                                seconds: server.start_time.elapsed().as_secs() as i32,
-                            }),
-                        );
+                        ctx.reply(&ServerQueryResponse::ExtInfo(ExtInfoResponse::Uptime {
+                            seconds: server.start_time.elapsed().as_secs() as i32,
+                        }));
                     }
                     ExtInfoRequest::PlayerStats { client_number } => {
                         let send = |body| {
@@ -290,8 +287,7 @@ impl<P: Plugin> Plugin for Base<P> {
                                 client_number: *client_number,
                                 body,
                             };
-                            server
-                                .send_server_query(ctx.addr(), &ServerQueryResponse::ExtInfo(resp))
+                            ctx.reply(&ServerQueryResponse::ExtInfo(resp))
                         };
                         let ids = match client_number {
                             Some(cn) => match Cn::try_from(*cn).ok().and_then(|c| server.get_id(c))
@@ -336,14 +332,16 @@ impl<P: Plugin> Plugin for Base<P> {
                             }
                             scores
                         });
-                        server.send_server_query(
-                            ctx.addr(),
-                            &ServerQueryResponse::ExtInfo(ExtInfoResponse::TeamScore {
-                                game_mode: mode as i32,
-                                remaining_time: 0, // TODO
-                                scores,
-                            }),
-                        );
+                        ctx.reply(&ServerQueryResponse::ExtInfo(ExtInfoResponse::TeamScore {
+                            game_mode: mode as i32,
+                            remaining_time: 0, // TODO
+                            scores,
+                        }));
+                    }
+                    ExtInfoRequest::Unknown { command } => {
+                        ctx.reply(&ServerQueryResponse::ExtInfo(
+                            ExtInfoResponse::UnknownCommand { command: *command },
+                        ));
                     }
                 }
             }

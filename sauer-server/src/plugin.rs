@@ -3,7 +3,7 @@ use bytes::Bytes;
 use cube_string::CubeString;
 use sauer_proto::{
     data::{GameMode, PlayerState},
-    server_query::ServerQueryRequest,
+    server_query::{ServerQueryRequest, ServerQueryResponse},
 };
 use std::{net::SocketAddr, sync::Arc};
 
@@ -21,6 +21,7 @@ pub enum Flow {
 pub struct ServerQueryContext {
     pub(crate) server: Arc<Server>,
     pub(crate) addr: SocketAddr,
+    pub(crate) request: Bytes,
 }
 
 impl ServerQueryContext {
@@ -29,6 +30,15 @@ impl ServerQueryContext {
     }
     pub fn addr(&self) -> SocketAddr {
         self.addr
+    }
+    /// The query as it came in.
+    pub fn request_bytes(&self) -> &[u8] {
+        &self.request
+    }
+    /// Answers the query, echoing its raw bytes like the engine.
+    pub fn reply(&self, response: &ServerQueryResponse) {
+        self.server
+            .send_server_query_bytes(self.addr, &response.to_reply(&self.request));
     }
 }
 

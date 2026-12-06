@@ -106,9 +106,12 @@ impl Server {
         to: std::net::SocketAddr,
         response: &sauer_proto::server_query::ServerQueryResponse,
     ) {
+        self.send_server_query_bytes(to, &response.to_bytes());
+    }
+
+    pub(crate) fn send_server_query_bytes(&self, to: std::net::SocketAddr, data: &[u8]) {
         if let Some(sock) = self.extinfo_socket.get() {
-            let data = response.to_bytes();
-            let _ = sock.try_send_to(&data, to);
+            let _ = sock.try_send_to(data, to);
         }
     }
 

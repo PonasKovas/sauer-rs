@@ -238,6 +238,10 @@ impl Plugin for LuaPlugin {
                 ServerQueryRequest::ExtInfo(ExtInfoRequest::TeamScore) => {
                     req_table.set("type", "TeamScore")?;
                 }
+                ServerQueryRequest::ExtInfo(ExtInfoRequest::Unknown { command }) => {
+                    req_table.set("type", "Unknown")?;
+                    req_table.set("command", *command)?;
+                }
             }
             (ctx.addr().to_string(), req_table).into_lua_multi(&self.lua)
         })
