@@ -58,10 +58,12 @@ pub mod server_query;
 
 pub use error::ParseError;
 pub use internal::constants::msg;
+// Not `channel0::{self, ..}`: rustdoc documents those as one module named `self`.
+pub use messages::{channel0, channel1, channel2};
 pub use messages::{
-    channel0::{self, Chan0Client, Chan0Server},
-    channel1::{self, Chan1Client, Chan1Server, Client},
-    channel2::{self, Chan2Server},
+    channel0::{Chan0Client, Chan0Server},
+    channel1::{Chan1Client, Chan1Server, Client},
+    channel2::Chan2Server,
 };
 pub use reader::Reader;
 pub use session::Session;
