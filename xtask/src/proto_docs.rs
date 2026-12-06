@@ -99,6 +99,11 @@ fn write_enum(out: &mut String, e: &EnumDef) {
         } else {
             format!(" — {vdoc}")
         };
+        // A catch-all `Other(i32)` keeps its field type, not a number.
+        if !val.is_empty() && val.parse::<i64>().is_err() {
+            writeln!(out, "- `{vname}({val})` — any other value{doc_str}").unwrap();
+            continue;
+        }
         writeln!(out, "- `{vname}`{val_str}{doc_str}").unwrap();
     }
     writeln!(out).unwrap();
@@ -284,9 +289,9 @@ pub fn run(src: &Path, dest: &Path) {
     for e in &data_enums {
         write_enum(&mut out, e);
     }
-    // Manual enums in data.rs (Movement, Strafe)
+    // Manual enums in data.rs (Movement, Strafe, PlayerModel)
     for e in &data_manual_enums {
-        if matches!(e.name.as_str(), "Movement" | "Strafe") {
+        if matches!(e.name.as_str(), "Movement" | "Strafe" | "PlayerModel") {
             write_enum(&mut out, e);
         }
     }

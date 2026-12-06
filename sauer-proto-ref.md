@@ -91,14 +91,6 @@ Helper types used as fields in packet structs. Not packets themselves.
 - `Password` = `4`
 - `Auth` = `5`
 
-### `PlayerModel` (repr `i32`)
-
-- `MrFixit` = `0`
-- `Snoutx10k` = `1`
-- `Ogro2` = `2`
-- `Inky` = `3`
-- `CaptainCannon` = `4`
-
 ### `GameMode` (repr `i32`)
 Game mode identifier, including local-only modes (negative values).
 
@@ -176,6 +168,15 @@ Edit face operation mode.
 - `Master` = `1`
 - `Auth` = `2`
 - `Admin` = `3`
+
+### `PlayerModel` (repr `i32`)
+
+- `MrFixit` = `0`
+- `Snoutx10k` = `1`
+- `Ogro2` = `2`
+- `Inky` = `3`
+- `CaptainCannon` = `4`
+- `Other(i32)` — any other value
 
 ### `Movement` (repr `i8`)
 

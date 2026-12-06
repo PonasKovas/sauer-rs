@@ -5,7 +5,7 @@ use crate::internal::{
     primitives::{read_varint_float, write_varint_float},
 };
 use cube_string::CubeString;
-use num_enum::TryFromPrimitive;
+use num_enum::{FromPrimitive, IntoPrimitive, TryFromPrimitive};
 
 mod base_info;
 mod base_spawn;
@@ -119,9 +119,73 @@ make_enum!([i32] MasterMode {
     Open = 0, Veto = 1, Locked = 2, Private = 3, Password = 4, Auth = 5,
 });
 
-make_enum!([i32] PlayerModel {
-    MrFixit = 0, Snoutx10k = 1, Ogro2 = 2, Inky = 3, CaptainCannon = 4,
-});
+/// A player's model. The engine sends any int here: the vanilla server gives
+/// bots `rnd(128)` and clients send whatever they like. Clients draw an unknown
+/// model as their own one, and bots as `model % 5`.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, FromPrimitive, IntoPrimitive,
+)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[repr(i32)]
+pub enum PlayerModel {
+    MrFixit = 0,
+    Snoutx10k = 1,
+    Ogro2 = 2,
+    Inky = 3,
+    CaptainCannon = 4,
+    #[num_enum(catch_all)]
+    Other(i32),
+}
+impl crate::internal::SauerWrite for PlayerModel {
+    fn sauer_write(&self, out: &mut Vec<u8>) {
+        i32::from(*self).sauer_write(out);
+    }
+}
+impl crate::internal::SauerRead for PlayerModel {
+    fn sauer_read(reader: &mut &[u8]) -> Result<Self, crate::ParseError> {
+        Ok(PlayerModel::from(i32::sauer_read(reader)?))
+    }
+}
+#[cfg(feature = "lua")]
+const _: () = {
+    use mlua::{FromLua, IntoLua, Lua, Value};
+
+    impl IntoLua for PlayerModel {
+        fn into_lua(self, lua: &Lua) -> mlua::Result<Value> {
+            let s = match self {
+                PlayerModel::MrFixit => "MrFixit",
+                PlayerModel::Snoutx10k => "Snoutx10k",
+                PlayerModel::Ogro2 => "Ogro2",
+                PlayerModel::Inky => "Inky",
+                PlayerModel::CaptainCannon => "CaptainCannon",
+                PlayerModel::Other(n) => return n.into_lua(lua),
+            };
+            Ok(Value::String(lua.create_string(s.as_bytes())?))
+        }
+    }
+
+    impl FromLua for PlayerModel {
+        fn from_lua(value: Value, lua: &Lua) -> mlua::Result<Self> {
+            if let Value::Integer(i) = value {
+                let i = i32::try_from(i).map_err(mlua::Error::external)?;
+                return Ok(PlayerModel::from(i));
+            }
+            let s = String::from_lua(value, lua)?;
+            match s.as_str() {
+                "MrFixit" => Ok(PlayerModel::MrFixit),
+                "Snoutx10k" => Ok(PlayerModel::Snoutx10k),
+                "Ogro2" => Ok(PlayerModel::Ogro2),
+                "Inky" => Ok(PlayerModel::Inky),
+                "CaptainCannon" => Ok(PlayerModel::CaptainCannon),
+                _ => Err(mlua::Error::FromLuaConversionError {
+                    from: "string",
+                    to: "PlayerModel".to_owned(),
+                    message: Some(format!("unknown variant '{s}' for PlayerModel")),
+                }),
+            }
+        }
+    }
+};
 
 make_enum!(
     /// Game mode identifier, including local-only modes (negative values).
