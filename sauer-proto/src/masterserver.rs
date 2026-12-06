@@ -1,6 +1,9 @@
 #[derive(Debug, Clone, PartialEq)]
 pub enum MasterClientRequest {
     RegServ(u16),
+    /// A game client asking for the server list, answered with `AddServer`
+    /// lines and then the master closes the connection.
+    List,
     ReqAuth(u32, String),
     ConfAuth(u32, String),
 }
@@ -9,6 +12,7 @@ impl MasterClientRequest {
     pub fn to_string(&self) -> String {
         match self {
             Self::RegServ(port) => format!("regserv {}\n", port),
+            Self::List => "list\n".to_string(),
             Self::ReqAuth(id, name) => format!("reqauth {} {}\n", id, name),
             Self::ConfAuth(id, val) => format!("confauth {} {}\n", id, val),
         }
@@ -24,6 +28,8 @@ pub enum MasterServerResponse {
     FailAuth(u32),
     ClearGbans,
     AddGban(String),
+    /// One server in the reply to `List`: its ip and port.
+    AddServer(String, u16),
 }
 
 impl MasterServerResponse {
@@ -54,6 +60,12 @@ impl MasterServerResponse {
         }
         if let Some(rest) = line.strip_prefix("addgban ") {
             return Some(Self::AddGban(rest.trim().to_string()));
+        }
+        if let Some(rest) = line.strip_prefix("addserver ") {
+            let mut parts = rest.split_whitespace();
+            let ip = parts.next()?.to_string();
+            let port = parts.next()?.parse().ok()?;
+            return Some(Self::AddServer(ip, port));
         }
         None
     }
