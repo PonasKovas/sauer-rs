@@ -34,10 +34,10 @@ fn key(vs: &[Option<ogz_rs::data::VSlot>], t: u16) -> (i32, String) {
 fn main() {
     for p in std::env::args().skip(1) {
         let bytes = std::fs::read(&p).unwrap();
-        let raw = ogz_rs::OgzMap::parse(&bytes).unwrap();
+        let raw = ogz_rs::OgzMap::parse_with(&bytes, sauer_map::octree::build_node).unwrap();
         let mut plain = sauer_map::Map::from_bytes(&bytes).unwrap();
         // the raw table, as the octree was before normalizing
-        plain.root = sauer_map::octree::build_node(&raw.octree);
+        plain.root = raw.octree;
         let map = sauer_map::Map::from_bytes(&bytes).unwrap();
         let (mut a, mut b) = (vec![], vec![]);
         faces(&plain.root, &mut a);

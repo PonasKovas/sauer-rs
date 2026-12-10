@@ -87,10 +87,10 @@ impl Map {
 
     /// Parses a live map state from raw `.ogz` file bytes.
     pub fn from_bytes(data: &[u8]) -> Result<Self, ogz_rs::OgzError> {
-        let ogz = OgzMap::parse(data)?;
+        let ogz = OgzMap::parse_with(data, crate::octree::build_node)?;
         let mut map = Map {
             size: ogz.world_size,
-            root: crate::octree::build_node(&ogz.octree),
+            root: ogz.octree,
             vslots: ogz.vslots,
             entities: ogz.entities,
             vars: ogz.variables,

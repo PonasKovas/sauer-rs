@@ -42,7 +42,10 @@ fn decompress_ogz(data: &[u8]) -> Result<Vec<u8>, OgzError> {
     }
     Ok(decompressed)
 }
-pub fn parse_map(data: &[u8]) -> Result<OgzMap, OgzError> {
+pub fn parse_map<N>(
+    data: &[u8],
+    mut build: impl FnMut(ParsedCube<N>) -> N,
+) -> Result<OgzMap<N>, OgzError> {
     let decompressed = decompress_ogz(data)?;
     let mut cursor = Cursor::new(&decompressed);
 
@@ -298,8 +301,9 @@ pub fn parse_map(data: &[u8]) -> Result<OgzMap, OgzError> {
     }
 
     // C++ loadchildren reads 8 worldroot cubes directly (no wrapper byte).
-    // We wrap them in a Children node to fit the recursive OctreeNode type.
-    let octree = OctreeNode::Children(read_8_children(&mut cursor, version, world_size / 2)?);
+    // We wrap them in a Children cube to get a single root node.
+    let root = read_8_children(&mut cursor, version, world_size / 2, &mut build)?;
+    let octree = build(ParsedCube::Children(root));
 
     let mut lm_vec = Vec::new();
     if version >= 7 {
@@ -428,11 +432,12 @@ fn read_legacy_header(cursor: &mut Cursor<&Vec<u8>>) -> Result<(Vec<Variable>, u
 }
 
 /// Reads the 8 children of a cube, each `size` wide.
-fn read_8_children(
+fn read_8_children<N>(
     cursor: &mut Cursor<&Vec<u8>>,
     version: i32,
     size: i32,
-) -> Result<Box<[OctreeNode; 8]>, OgzError> {
+    build: &mut impl FnMut(ParsedCube<N>) -> N,
+) -> Result<Box<[N; 8]>, OgzError> {
     // Stops a file that nests deeper than the world allows from
     // overflowing the stack.
     if size < 1 {
@@ -440,31 +445,29 @@ fn read_8_children(
     }
     let mut children = Vec::with_capacity(8);
     for _ in 0..8 {
-        children.push(read_cube(cursor, version, size)?);
+        children.push(read_cube(cursor, version, size, build)?);
     }
-    Ok(Box::new(
-        children
-            .try_into()
-            .expect("8 elements pushed to 8-element array"),
-    ))
+    // Exactly 8 long, so the box reuses the Vec's buffer.
+    match children.into_boxed_slice().try_into() {
+        Ok(children) => Ok(children),
+        Err(_) => unreachable!("8 elements pushed to 8-element array"),
+    }
 }
 
-fn read_cube(
+fn read_cube<N>(
     cursor: &mut Cursor<&Vec<u8>>,
     version: i32,
     size: i32,
-) -> Result<OctreeNode, OgzError> {
+    build: &mut impl FnMut(ParsedCube<N>) -> N,
+) -> Result<N, OgzError> {
     let octsav = cursor.read_u8()?;
     let ty = octsav & 0x07;
 
     match ty {
         0 => {
             // OCTSAV_CHILDREN
-            Ok(OctreeNode::Children(read_8_children(
-                cursor,
-                version,
-                size / 2,
-            )?))
+            let children = read_8_children(cursor, version, size / 2, build)?;
+            Ok(build(ParsedCube::Children(children)))
         }
         1..=4 => {
             let mut edges = [0u8; 12];
@@ -495,16 +498,17 @@ fn read_cube(
 
             let info = CubeInfo { textures, surfaces };
 
-            match ty {
-                1 => Ok(OctreeNode::Empty(info)),
-                2 => Ok(OctreeNode::Solid(info)),
-                3 => Ok(OctreeNode::Normal { info, edges }),
-                4 => Ok(OctreeNode::LodCube {
+            let cube = match ty {
+                1 => ParsedCube::Empty(info),
+                2 => ParsedCube::Solid(info),
+                3 => ParsedCube::Normal { info, edges },
+                4 => ParsedCube::LodCube {
                     info,
-                    children: read_8_children(cursor, version, size / 2)?,
-                }),
+                    children: read_8_children(cursor, version, size / 2, build)?,
+                },
                 _ => unreachable!(),
-            }
+            };
+            Ok(build(cube))
         }
         _ => Err(OgzError::InvalidOctreeType(ty)),
     }

@@ -1,5 +1,7 @@
 use crate::{Cube, Node};
-use ogz_rs::data::{CubeInfo, ModernSurfaceData, ModernSurfaces, OctreeNode, Surfaces};
+use ogz_rs::data::{
+    CubeInfo, ModernSurfaceData, ModernSurfaces, OctreeNode, ParsedCube, Surfaces,
+};
 use sauer_core::Aabb;
 
 /// Size of the biggest shaped (neither empty nor fully solid) leaf touching
@@ -103,31 +105,24 @@ pub fn diff_box(a: &Node, b: &Node, world_size: i32) -> Option<Aabb> {
     Aabb::enclosing(diff_cells(a, b, world_size))
 }
 
-pub fn build_node(ogz_node: &OctreeNode) -> Node {
-    match ogz_node {
-        OctreeNode::Children(children) => {
-            let branch = std::array::from_fn(|i| build_node(&children[i]));
-            Node::Branch(Box::new(branch))
+/// Our node for a parsed cube, as [`ogz_rs::OgzMap::parse_with`] builds the
+/// tree. Keeps edges, textures and material only: the engine recomputes the
+/// surfaces, and an LOD cube is just a branch to us.
+pub fn build_node(cube: ParsedCube<Node>) -> Node {
+    let leaf = |info: CubeInfo, edges| {
+        Node::Leaf(Cube {
+            edges,
+            textures: info.textures,
+            material: info.surfaces.material().unwrap_or_default(),
+        })
+    };
+    match cube {
+        ParsedCube::Children(children) | ParsedCube::LodCube { children, .. } => {
+            Node::Branch(children)
         }
-        OctreeNode::LodCube { children, .. } => {
-            let branch = std::array::from_fn(|i| build_node(&children[i]));
-            Node::Branch(Box::new(branch))
-        }
-        OctreeNode::Empty(info) => Node::Leaf(Cube {
-            edges: [0x00; 12],
-            textures: info.textures,
-            material: info.surfaces.material().unwrap_or_default(),
-        }),
-        OctreeNode::Solid(info) => Node::Leaf(Cube {
-            edges: [0x80; 12],
-            textures: info.textures,
-            material: info.surfaces.material().unwrap_or_default(),
-        }),
-        OctreeNode::Normal { info, edges } => Node::Leaf(Cube {
-            edges: *edges,
-            textures: info.textures,
-            material: info.surfaces.material().unwrap_or_default(),
-        }),
+        ParsedCube::Empty(info) => leaf(info, [0x00; 12]),
+        ParsedCube::Solid(info) => leaf(info, [0x80; 12]),
+        ParsedCube::Normal { info, edges } => leaf(info, edges),
     }
 }
 

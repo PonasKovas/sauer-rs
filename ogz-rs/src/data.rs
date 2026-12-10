@@ -26,6 +26,36 @@ pub enum OctreeNode {
     },
 }
 
+/// One cube as the parser reads it, its children already built into `N`.
+/// [`OgzMap::parse_with`](crate::OgzMap::parse_with) hands every cube to the
+/// caller, who keeps only what it needs.
+#[derive(Debug)]
+pub enum ParsedCube<N> {
+    Children(Box<[N; 8]>),
+    Empty(CubeInfo),
+    Solid(CubeInfo),
+    Normal {
+        info: CubeInfo,
+        edges: [u8; 12],
+    },
+    LodCube {
+        info: CubeInfo,
+        children: Box<[N; 8]>,
+    },
+}
+
+impl From<ParsedCube<OctreeNode>> for OctreeNode {
+    fn from(cube: ParsedCube<OctreeNode>) -> Self {
+        match cube {
+            ParsedCube::Children(children) => Self::Children(children),
+            ParsedCube::Empty(info) => Self::Empty(info),
+            ParsedCube::Solid(info) => Self::Solid(info),
+            ParsedCube::Normal { info, edges } => Self::Normal { info, edges },
+            ParsedCube::LodCube { info, children } => Self::LodCube { info, children },
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, PartialOrd)]
 pub struct CubeInfo {
     pub textures: [u16; 6],
