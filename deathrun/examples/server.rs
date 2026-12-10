@@ -52,6 +52,11 @@ struct DeathrunConfig {
     notes: Vec<String>,
 }
 
+/// glibc keeps the memory a map load or round start frees, so an idle
+/// server would hold its peak use forever. mimalloc gives it back.
+#[global_allocator]
+static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 #[tokio::main]
 async fn main() {
     sauer_server::utils::init_default_tracing();

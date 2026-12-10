@@ -27,6 +27,7 @@ sauer-plugin-lua.workspace = true
 anyhow.workspace = true
 toml.workspace = true
 clap = { workspace = true, features = ["derive"] }
+mimalloc.workspace = true
 telegram-plugin.workspace = true
 sauer-server = { workspace = true, features = ["serde"] }
 
